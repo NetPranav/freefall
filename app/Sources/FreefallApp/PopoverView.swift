@@ -420,8 +420,22 @@ struct PopoverView: View {
             Button("History", action: openHistory).buttonStyle(LinkButton())
             Button("Settings", action: openSettings).buttonStyle(LinkButton())
             Spacer()
+            if state.spendSummary.todayCalls > 0 || state.dailyBudgetUSD > 0 || state.sessionBudgetUSD > 0 {
+                spendBadge
+            }
             Button("Quit") { NSApp.terminate(nil) }.buttonStyle(LinkButton())
         }
+    }
+
+    var spendBadge: some View {
+        let ratio = SpendSummary.budgetRatio(spent: state.spendSummary.todayCostUSD, limit: state.dailyBudgetUSD)
+        let color: Color = ratio >= 1.0 ? P.cutaway : ratio >= 0.8 ? P.hold : P.ink2
+        let capText = state.dailyBudgetUSD > 0 ? String(format: " / $%.2f", state.dailyBudgetUSD) : ""
+        return Text("\(state.spendSummary.costBadge)\(capText) · \(state.spendSummary.tokenBadge)")
+            .font(T.caption)
+            .foregroundStyle(color)
+            .lineLimit(1)
+            .help("Today's estimated spend and token usage")
     }
 
     func elapsed(_ s: Double) -> String { String(format: "%d:%02d", Int(s) / 60, Int(s) % 60) }

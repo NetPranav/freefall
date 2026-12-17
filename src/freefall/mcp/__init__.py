@@ -302,6 +302,11 @@ def build(bridge=None, host="127.0.0.1", port=8766, *, http=False):
         """Bind Private-mode target app (or pass None to clear, unless client-enforced)."""
         return await bridge.call("set_target", app=app)
 
+    @m.tool()
+    async def freefall_usage() -> dict:
+        """Return live session and daily token counts, estimated USD spend, and budget limits."""
+        return await bridge.call("usage")
+
     return m
 
 

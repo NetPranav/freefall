@@ -269,6 +269,27 @@ public enum BrainLaunch {
     /// this Mac: speech-to-text goes to a Whisper server on 127.0.0.1 (the
     /// brain refuses any other host). `language` is an ISO 639-1 code, "" =
     /// detect. Command and setting names stay English whatever it is.
+    public struct Budget: Equatable, Sendable {
+        public var sessionUSD: Double
+        public var dailyUSD: Double
+
+        public init(sessionUSD: Double = 0, dailyUSD: Double = 0) {
+            self.sessionUSD = max(0, sessionUSD)
+            self.dailyUSD = max(0, dailyUSD)
+        }
+
+        public var serveArguments: [String] {
+            var out: [String] = []
+            if sessionUSD > 0 {
+                out += ["--session-budget", String(format: "%.4f", sessionUSD)]
+            }
+            if dailyUSD > 0 {
+                out += ["--daily-budget", String(format: "%.4f", dailyUSD)]
+            }
+            return out
+        }
+    }
+
     public struct Voice: Equatable, Sendable {
         public var local: Bool
         public var language: String

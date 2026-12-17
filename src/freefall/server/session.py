@@ -348,6 +348,13 @@ class Session:
             from ..telemetry import Telemetry
 
             self.telemetry = Telemetry(cfg.runs_dir, self.clock, session_id=self.id)
+        from ..budget import BudgetTracker, SpendStore
+
+        self.budget = BudgetTracker(
+            SpendStore.in_data_dir(cfg.data_dir),
+            session_budget_usd=getattr(cfg, "session_budget_usd", 0.0),
+            daily_budget_usd=getattr(cfg, "daily_budget_usd", 0.0),
+        )
 
     async def emit(self, kind, **data):
         if self.ws is not None:
@@ -899,6 +906,7 @@ class Session:
             elements=self.elements if self.target_app and not self.local else None,
             app_notes=AppNotes.in_data_dir(cfg.data_dir) if self.app_notes and getattr(cfg, "data_dir", "") else None,
             telemetry=self.telemetry,
+            budget=self.budget,
             frames_held=lambda: self.frames_held,
             frame_ready=lambda f: self.frame_hold(f) is None and (self.fresh_after is None or f.t > self.fresh_after),
             config=BrainConfig(
@@ -1033,6 +1041,8 @@ class Session:
                 else:
                     return self.start_instant(text, intent, mode, decider, user=user)
         self.require_key(provider or self.cfg.provider)
+        if not routine:
+            self.budget.check(provider or self.cfg.provider)
         # A scripted planner (fake:demo and friends) replays fixed clicks and
         # keys without looking at the screen: never let them reach a real app.
         if scripted(provider or self.cfg.provider) and not self.scripted_ok(mode or self.mode):
@@ -1813,5 +1823,10 @@ class Session:
                     "capture_mode": self.capture_mode,
                     "private_capture": self.private_capture,
                 }
+            case "usage":
+                return self.budget.summary()
+            case "budget_reset":
+                self.budget.store.reset(today_only=bool(args.get("today_only", True)))
+                return self.budget.summary()
             case _:
                 raise ValueError("unknown operation")

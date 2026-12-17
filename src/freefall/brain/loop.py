@@ -390,8 +390,10 @@ class Brain:
         front_app: FrontApp | None = None,
         frames_held: Callable[[], tuple[str, float] | None] | None = None,
         frame_ready: Callable[[Frame], bool] | None = None,
+        budget=None,
     ):
         self.provider = provider
+        self.budget = budget
         # (reason, brain time the hold was reported) while the client holds
         # screen frames, else None (server/session.py). No turn plans on, and
         # no done is judged from, a frame that arrived before the hold.
@@ -1673,6 +1675,9 @@ class Brain:
 
     async def _turn(self, turn: int) -> tuple[int, bool]:
         """Run one planner turn. Returns (#commands, stopped_early)."""
+        if self.budget is not None:
+            model_name = getattr(self.provider, "model", "") or getattr(self.provider, "name", "")
+            self.budget.check(model_name)
         frames = self.ring.latest(self.cfg.frames_per_turn)
         frame = frames[-1]
         self.draw_budget.new_turn()
@@ -1918,6 +1923,12 @@ class Brain:
             reordered_chunks=guard.reordered,
             restarts=guard.restarts,
         )
+        if self.budget is not None:
+            in_tok = getattr(pt, "input_tokens", None)
+            out_tok = getattr(pt, "output_tokens", None)
+            if in_tok is not None or out_tok is not None:
+                model_name = getattr(self.provider, "model", "") or getattr(self.provider, "name", "")
+                self.budget.record(model_name, in_tok or 0, out_tok or 0)
         if n_cmds == 0:
             self.feedback.append("Your last reply had no valid command lines. Reply with commands only.")
             if parser.prose:

@@ -45,6 +45,8 @@ def _config_from_args(args) -> Config:
         "stt_language": getattr(args, "stt_language", None),
         "wake_word": getattr(args, "wake_word", None),
         "wake_model": getattr(args, "wake_model", None),
+        "session_budget_usd": getattr(args, "session_budget", None),
+        "daily_budget_usd": getattr(args, "daily_budget", None),
         "runs_dir": getattr(args, "runs_dir", None),
         "pointer": getattr(args, "pointer", None),
     }
@@ -1310,6 +1312,8 @@ def build_parser() -> argparse.ArgumentParser:
     r.add_argument("--stt-language", metavar="CODE", help=STT_LANGUAGE_HELP)
     r.add_argument("--wake-word", metavar="PHRASE", help="require this wake phrase before acting (e.g. 'Hey')")
     r.add_argument("--wake-model", metavar="PATH", help="optional local .onnx wake-word model path")
+    r.add_argument("--session-budget", type=float, metavar="USD", help="max USD spend for this session (0 = unlimited)")
+    r.add_argument("--daily-budget", type=float, metavar="USD", help="max USD spend per day (0 = unlimited)")
     mode = r.add_mutually_exclusive_group()
     mode.add_argument("--dry-run", action="store_true", default=True, help="print commands, inject nothing (default)")
     mode.add_argument("--live", action="store_true", help="inject real input")
@@ -1381,6 +1385,8 @@ def build_parser() -> argparse.ArgumentParser:
     serve.add_argument("--stt-language", metavar="CODE", help=STT_LANGUAGE_HELP)
     serve.add_argument("--wake-word", metavar="PHRASE", help="require this wake phrase before acting (e.g. 'Hey')")
     serve.add_argument("--wake-model", metavar="PATH", help="optional local .onnx wake-word model path")
+    serve.add_argument("--session-budget", type=float, metavar="USD", help="max USD spend per session (0 = unlimited)")
+    serve.add_argument("--daily-budget", type=float, metavar="USD", help="max USD spend per day (0 = unlimited)")
     serve.add_argument("--runs-dir", help="write a JSONL timing log per app session here (local only)")
     serve.add_argument("--pointer", help="pointer lane for `point` lines: dexter or dexter:ws://host:port/ws")
     serve.set_defaults(func=cmd_serve)
@@ -1452,6 +1458,17 @@ def build_parser() -> argparse.ArgumentParser:
     mclear = msub.add_parser("clear", help="remove all saved macros")
     mclear.add_argument("--json", action="store_true", default=argparse.SUPPRESS, help="output JSON")
     mc.set_defaults(func=cmd_macros)
+
+    bg = sub.add_parser("budget", help="token & cost meter and spend guardrails")
+    bg.add_argument("--config", help="TOML config path")
+    bg.add_argument("--json", action="store_true", help="output JSON")
+    bsub = bg.add_subparsers(dest="budget_cmd")
+    bs = bsub.add_parser("status", help="show today's spend and token usage (the default)")
+    bs.add_argument("--json", action="store_true", default=argparse.SUPPRESS, help="output JSON")
+    br = bsub.add_parser("reset", help="reset recorded spend")
+    br.add_argument("--all", action="store_true", help="clear all days instead of today only")
+    br.add_argument("--json", action="store_true", default=argparse.SUPPRESS, help="output JSON")
+    bg.set_defaults(func=cmd_budget)
     return p
 
 
@@ -1680,6 +1697,36 @@ def cmd_macros(args) -> int:
             return 1
         print(f"error: {exc}", file=sys.stderr)
         return 2
+    return 0
+
+
+def cmd_budget(args) -> int:
+    from .budget import BudgetTracker, SpendStore
+
+    try:
+        cfg = _config_from_args(args)
+    except ConfigError as exc:
+        if not getattr(args, "json", False):
+            raise
+        print(json.dumps({"ok": False, "error": str(exc)}))
+        return 2
+    store = SpendStore.in_data_dir(cfg.data_dir)
+    tracker = BudgetTracker(store, session_budget_usd=cfg.session_budget_usd, daily_budget_usd=cfg.daily_budget_usd)
+    as_json = bool(getattr(args, "json", False))
+    if (args.budget_cmd or "status") == "reset":
+        store.reset(today_only=not getattr(args, "all", False))
+    summary = tracker.summary()
+    if as_json:
+        print(json.dumps({"ok": True, **summary}, ensure_ascii=True))
+        return 0
+    today = summary["today"]
+    limits = summary["limits"]
+    print(
+        f"today: ${today['cost_usd']:.4f} | {today['total_tokens']} tokens "
+        f"(in={today['input_tokens']}, out={today['output_tokens']}) | {today['calls']} call(s)"
+    )
+    if limits["daily_budget_usd"] > 0 or limits["session_budget_usd"] > 0:
+        print(f"limits: session=${limits['session_budget_usd']:.2f}, daily=${limits['daily_budget_usd']:.2f}")
     return 0
 
 

@@ -350,12 +350,16 @@ final class AppState: ObservableObject {
     @Published var routineError: String? = nil
     @Published var savedMacros: [VoiceMacro] = []
     @Published var macroError: String? = nil
+    @Published var spendSummary: SpendSummary = .empty
+    @Published var sessionBudgetUSD: Double { didSet { defaults.set(sessionBudgetUSD, forKey: "sessionBudgetUSD") } }
+    @Published var dailyBudgetUSD: Double { didSet { defaults.set(dailyBudgetUSD, forKey: "dailyBudgetUSD") } }
 
     enum DemoState: Equatable { case idle, running, done(planned: Int, said: String), failed(String) }
 
     let defaults: UserDefaults
     let routineStore = RoutineStore()
     let macroStore = MacroStore()
+    let spendStore = SpendStore()
     let overlay = OverlayController()
     let brain = BrainProcess()
     /// Keychain read for the brain we start; `--self-test` reads nothing.
@@ -451,6 +455,9 @@ final class AppState: ObservableObject {
         tasks = HistoryStore.load()
         savedRoutines = routineStore.load()
         savedMacros = macroStore.load()
+        sessionBudgetUSD = max(0, d.double(forKey: "sessionBudgetUSD"))
+        dailyBudgetUSD = max(0, d.double(forKey: "dailyBudgetUSD"))
+        spendSummary = spendStore.loadToday()
         // Before the set existed a plain flag was stored. An old `true`
         // counts as accepted for the current recipients (Live off): turning
         // Live on, or a new company, asks again.
@@ -488,7 +495,7 @@ final class AppState: ObservableObject {
             language: voiceLanguage,
             model: speechModel,
             wakeWord: wakeWordEnabled ? wakeWord : ""
-        ).serveArguments
+        ).serveArguments + BrainLaunch.Budget(sessionUSD: sessionBudgetUSD, dailyUSD: dailyBudgetUSD).serveArguments
     }
 
     /// What the connected brain says about its speech-to-text
@@ -813,6 +820,7 @@ final class AppState: ObservableObject {
             self.rememberedTaskIDs.removeAll()
             self.sendMemory()  // before any queued request, so its plan gets it
             self.sendRoutines()
+            self.refreshSpend()
             let queued = self.pendingText
             self.pendingText.removeAll()
             queued.forEach { self.session?.sendText($0.text, replay: $0.replay) }
@@ -1348,6 +1356,7 @@ final class AppState: ObservableObject {
             routineError = nil
         }
         HistoryStore.save(tasks, session: brainSession)
+        refreshSpend()
         demoProgress(t)
     }
 
@@ -1366,6 +1375,16 @@ final class AppState: ObservableObject {
         tasks[i].steps[j].app = c.app
         tasks[i].steps[j].check = c.fb
         HistoryStore.save(tasks, session: brainSession)
+        refreshSpend()
+    }
+
+    func refreshSpend() {
+        spendSummary = spendStore.loadToday()
+    }
+
+    func resetTodaySpend() {
+        try? spendStore.resetToday()
+        refreshSpend()
     }
 }
 

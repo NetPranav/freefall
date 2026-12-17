@@ -122,6 +122,9 @@ CWD_CONFIG_UNTRUSTED = frozenset(
         "wake_model",
         "wake_threshold",
         "wake_window_s",
+        # Spend guardrails: a cloned repo must not raise or disable budget caps.
+        "session_budget_usd",
+        "daily_budget_usd",
     }
 )
 
@@ -287,10 +290,12 @@ class Config:
     # not sent. OpenRouter, DeepSeek and Vercel never send it.
     reasoning_effort: str = ""
 
-    # storage
+    # storage & budget
     runs_dir: str = "runs"
     log_sessions: bool = False  # serve: write one JSONL timing log per app session to runs_dir
     data_dir: str = str(Path.home() / ".freefall")
+    session_budget_usd: float = 0.0
+    daily_budget_usd: float = 0.0
     # Per-app notes (data_dir/app-notes.json, `freefall notes`): sent to the
     # model only for the app they are written for. False: never sent. A
     # client can turn them off per session (session.create `app_notes: false`).

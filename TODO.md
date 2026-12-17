@@ -28,7 +28,7 @@ macOS application name: **Hey** (`Hey.app`)
 - [x] **4. On-Device Wake Word (Hands-Free Without Live-Mode Cloud Costs)**
   - Add a lightweight local ONNX wake-word detector (e.g., `"Hey"`) running on the existing `onnxruntime` (`local-stt`) stack, feeding into local VAD + on-device STT for zero-cost, 100%-private hands-free activation.
 
-- [ ] **5. Live Cost & Token Meter + Spend Guardrails**
+- [x] **5. Live Cost & Token Meter + Spend Guardrails**
   - Track token usage and estimated cost across all planner, decider, STT, and Live backends (`src/freefall/live/base.py` pricing + provider usage).
   - Display live session spend in the menu-bar popover and enforce configurable daily/session budget caps.
 

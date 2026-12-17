@@ -236,6 +236,7 @@ struct SettingsView: View {
     var models: some View {
         Form {
             brainSection
+            budgetSection
             Section(header: FormHeader("API keys")) {
                 Picker("Key", selection: $keyAccount) {
                     ForEach(BrainLaunch.keyAccounts, id: \.self) { Text($0).font(T.mono) }
@@ -262,6 +263,40 @@ struct SettingsView: View {
                     .font(T.callout).foregroundStyle(P.ink2)
             }
         }
+    }
+
+    var budgetSection: some View {
+        Section(header: FormHeader("Budget & usage")) {
+            LabeledContent("Today's usage") {
+                Text("\(state.spendSummary.costBadge) · \(state.spendSummary.tokenBadge) (\(state.spendSummary.todayCalls) calls)")
+                    .font(T.mono).foregroundStyle(P.ink)
+            }
+            if !state.spendSummary.models.isEmpty {
+                ForEach(state.spendSummary.models.prefix(5)) { m in
+                    LabeledContent(m.model) {
+                        Text(String(format: "$%.4f (%d tok)", m.costUSD, m.inputTokens + m.outputTokens))
+                            .font(T.caption).foregroundStyle(P.ink2)
+                    }
+                }
+            }
+            HStack {
+                Text("Session cap (USD, 0 = off)")
+                Spacer()
+                TextField("0", value: $state.sessionBudgetUSD, format: .number)
+                    .textFieldStyle(.roundedBorder).frame(width: 90).multilineTextAlignment(.trailing)
+                    .onSubmit { state.brainSettingsChanged() }
+            }
+            HStack {
+                Text("Daily cap (USD, 0 = off)")
+                Spacer()
+                TextField("0", value: $state.dailyBudgetUSD, format: .number)
+                    .textFieldStyle(.roundedBorder).frame(width: 90).multilineTextAlignment(.trailing)
+                    .onSubmit { state.brainSettingsChanged() }
+            }
+            Button("Reset today's usage") { state.resetTodaySpend() }
+                .disabled(state.spendSummary.todayCalls == 0)
+        }
+        .onAppear { state.refreshSpend() }
     }
 
     var safety: some View { Form { safetySection } }
