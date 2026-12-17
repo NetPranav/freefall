@@ -85,7 +85,7 @@ echo "    recorded in $SUPPORT/brain.json"
 
 # ---------------------------------------------------------------- Swift app
 if [ "$APP_BUILD" = 1 ]; then
-  step "Freefall.app (Swift)"
+  step "Hey.app (Swift)"
   command -v swift >/dev/null 2>&1 || fail "Swift is missing. Install the Command Line Tools: xcode-select --install"
   SWIFT_VERSION=$(swift --version 2>/dev/null | sed -n 's/.*Swift version \([0-9]*\)\..*/\1/p' | head -1)
   [ "${SWIFT_VERSION:-0}" -ge 6 ] || fail "Swift 6 or newer is needed (found: $(swift --version 2>&1 | head -1)). Update the Command Line Tools."
@@ -96,10 +96,10 @@ fi
 END=$(date +%s)
 step "Ready in $((END - START)) s"
 if [ "$APP_BUILD" = 1 ]; then
-  echo "    open app/build/Freefall.app     the app starts its brain by itself"
+  echo "    open app/build/Hey.app          the app starts its brain by itself"
 fi
 echo "    make doctor                     check permissions and keys, with fixes in plain words"
 echo "    make brain                      run the brain by hand (for the CLI or another client)"
 if [ "$OPEN" = 1 ] && [ "$APP_BUILD" = 1 ]; then
-  open "$ROOT/app/build/Freefall.app"
+  open "$ROOT/app/build/Hey.app"
 fi

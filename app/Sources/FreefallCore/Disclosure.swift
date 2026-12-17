@@ -134,12 +134,12 @@ public enum Disclosure {
     /// With memory on (the default) it also says what memory sends.
     public static func firstRun(recipients: [String], voiceLocal: Bool = false, memoryOn: Bool = false) -> String {
         guard !recipients.isEmpty else {
-            let base = "Freefall reads your screen, your voice and the text of the app you are using on this Mac only, while it is running."
+            let base = "Hey reads your screen, your voice and the text of the app you are using on this Mac only, while it is running."
             return memoryOn ? base + " " + memoryLocal : base
         }
         let base = voiceLocal
-            ? "Freefall sends your screen and the text of the app you are using to \(list(recipients)), while it is running. Your voice stays on this Mac."
-            : "Freefall sends your screen, your voice and the text of the app you are using to \(list(recipients)), while it is running."
+            ? "Hey sends your screen and the text of the app you are using to \(list(recipients)), while it is running. Your voice stays on this Mac."
+            : "Hey sends your screen, your voice and the text of the app you are using to \(list(recipients)), while it is running."
         return memoryOn ? base + " " + memorySent : base
     }
 

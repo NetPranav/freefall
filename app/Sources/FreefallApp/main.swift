@@ -45,7 +45,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         updateItem.action = #selector(UpdateController.menuAction)
         appMenu.addItem(updateItem)
         appMenu.addItem(.separator())
-        appMenu.addItem(withTitle: "Quit Freefall", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        appMenu.addItem(withTitle: "Quit Hey", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         appItem.submenu = appMenu
         main.addItem(appItem)
         let editItem = NSMenuItem()
@@ -81,7 +81,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         item.button?.target = self
         item.button?.action = #selector(togglePopover)
         item.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
-        item.button?.setAccessibilityLabel("Freefall")
+        item.button?.setAccessibilityLabel("Hey")
         statusItem = item
 
         popover.behavior = .transient
@@ -232,14 +232,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         host.view.setFrameSize(host.preferredContentSize)  // placed from its real size, as the popover
         let p = NSPanel(contentViewController: host)
         p.styleMask = [.titled, .closable, .fullSizeContentView]
-        p.title = "Freefall"
+        p.title = "Hey"
         p.titleVisibility = .hidden
         p.titlebarAppearsTransparent = true
         p.level = .floating
         p.hidesOnDeactivate = false
         p.isReleasedWhenClosed = false
         p.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
-        p.setAccessibilityLabel("Freefall command box")
+        p.setAccessibilityLabel("Hey command box")
         p.setFrameOrigin(CommandBox.floatingOrigin(size: p.frame.size, visibleFrame: screen.visibleFrame))
         stopPanelWatch()
         let center = NotificationCenter.default
