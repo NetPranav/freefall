@@ -127,6 +127,8 @@ CWD_CONFIG_UNTRUSTED = frozenset(
         # Spend guardrails: a cloned repo must not raise or disable budget caps.
         "session_budget_usd",
         "daily_budget_usd",
+        # Offline fallback: a cloned repo must not redirect failed calls elsewhere.
+        "offline_fallback",
     }
 )
 
@@ -286,6 +288,7 @@ class Config:
     # answer with command lines fast. [ollama] think = true keeps it on for
     # every model; think = ["qwen3-vl:8b"] keeps it on for those models only.
     ollama: dict[str, Any] = field(default_factory=dict)
+    offline_fallback: str = "ollama:qwen2.5vl:3b"
     # OpenAI-compatible servers (openai-compatible, lmstudio, vllm, and
     # ollama with thinking kept on): sent as `reasoning_effort` when set, e.g.
     # "none" to turn thinking off on a server that thinks by default. "" =

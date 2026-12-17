@@ -17,6 +17,8 @@ from contextlib import nullcontext
 from dataclasses import dataclass, field, replace
 from typing import Callable, TextIO, Protocol
 
+import httpx
+
 from ..act.events import HeldState, OSEvent
 from ..act.executor import ExecResult
 from ..act.focus import FrontApp, bring_to_front
@@ -323,6 +325,51 @@ class RunResult:
     # call itself failed (bad key, rate limit, network, a reply that could not
     # be read); "" for any other failure.
     failed_model: str = ""
+    network_error: bool = False
+
+
+_NETWORK_PHRASES = (
+    "nodename nor servname",
+    "name or service not known",
+    "temporary failure in name resolution",
+    "network is unreachable",
+    "no route to host",
+    "connection refused",
+    "connection reset",
+    "getaddrinfo",
+    "failed to establish",
+    "timed out",
+)
+
+
+def is_network_error(exc: BaseException) -> bool:
+    """True when `exc` (or its cause chain) is a connectivity/transport failure, never an HTTP 4xx."""
+    seen: set[int] = set()
+    cur: BaseException | None = exc
+    while cur is not None and id(cur) not in seen:
+        seen.add(id(cur))
+        if isinstance(cur, ProviderError) and "HTTP 4" in str(cur):
+            return False
+        if isinstance(
+            cur,
+            (
+                httpx.ConnectError,
+                httpx.ConnectTimeout,
+                httpx.NetworkError,
+                httpx.ProxyError,
+                httpx.RemoteProtocolError,
+                OSError,
+                ConnectionError,
+                TimeoutError,
+            ),
+        ):
+            return True
+        if isinstance(cur, ProviderError):
+            low = str(cur).lower()
+            if any(p in low for p in _NETWORK_PHRASES):
+                return True
+        cur = cur.__cause__ or cur.__context__
+    return False
 
 
 class Printer:
@@ -2360,6 +2407,7 @@ class Brain:
                     )
                 if self._model_failed:
                     result.failed_model = str(getattr(self.provider, "name", "") or "the model")[:80]
+                    result.network_error = is_network_error(exc)
                 break
             reread = False
             result.commands += n

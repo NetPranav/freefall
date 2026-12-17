@@ -48,6 +48,7 @@ def _config_from_args(args) -> Config:
         "wake_window_s": getattr(args, "wake_window", None),
         "session_budget_usd": getattr(args, "session_budget", None),
         "daily_budget_usd": getattr(args, "daily_budget", None),
+        "offline_fallback": getattr(args, "offline_fallback", None),
         "runs_dir": getattr(args, "runs_dir", None),
         "pointer": getattr(args, "pointer", None),
     }
@@ -1318,6 +1319,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     r.add_argument("--session-budget", type=float, metavar="USD", help="max USD spend for this session (0 = unlimited)")
     r.add_argument("--daily-budget", type=float, metavar="USD", help="max USD spend per day (0 = unlimited)")
+    r.add_argument(
+        "--offline-fallback",
+        metavar="SPEC",
+        help="local fallback provider when offline (default: ollama:qwen2.5vl:3b; '' to disable)",
+    )
     mode = r.add_mutually_exclusive_group()
     mode.add_argument("--dry-run", action="store_true", default=True, help="print commands, inject nothing (default)")
     mode.add_argument("--live", action="store_true", help="inject real input")
@@ -1394,6 +1400,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     serve.add_argument("--session-budget", type=float, metavar="USD", help="max USD spend per session (0 = unlimited)")
     serve.add_argument("--daily-budget", type=float, metavar="USD", help="max USD spend per day (0 = unlimited)")
+    serve.add_argument(
+        "--offline-fallback",
+        metavar="SPEC",
+        help="local fallback provider when offline (default: ollama:qwen2.5vl:3b; '' to disable)",
+    )
     serve.add_argument("--runs-dir", help="write a JSONL timing log per app session here (local only)")
     serve.add_argument("--pointer", help="pointer lane for `point` lines: dexter or dexter:ws://host:port/ws")
     serve.set_defaults(func=cmd_serve)

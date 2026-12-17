@@ -1191,6 +1191,31 @@ class Session:
             await self.label("Listening")
             await self.publish_tasks()
 
+    async def _offline_fallback_available(self, spec: str) -> bool:
+        """True when `spec` is a local Ollama model that is currently pulled and reachable."""
+        vendor, model = split_spec(spec)
+        if vendor != "ollama" or not model:
+            return False
+        import httpx
+
+        base = self.cfg.base_url("ollama").rstrip("/")
+        if base.endswith("/v1"):
+            base = base[:-3]
+        try:
+            async with httpx.AsyncClient(timeout=0.75) as client:
+                resp = await client.get(f"{base}/api/tags")
+                if resp.status_code != 200:
+                    return False
+                names = {
+                    str(m.get("name", ""))
+                    for m in (resp.json().get("models") or [])
+                    if isinstance(m, dict)
+                }
+        except Exception:
+            return False
+        wanted = model if ":" in model else f"{model}:latest"
+        return model in names or wanted in names
+
     async def plan(self, b, t, routine=None, routine_params=None):
         candidate = None
         try:
@@ -1212,6 +1237,25 @@ class Session:
                             b.hints.append(hint)
                             b.private_hints.append(hint)
                             result = await b.run(routine.request)
+                    fallback_spec = getattr(self.cfg, "offline_fallback", "").strip()
+                    primary_vendor = split_spec(getattr(b.provider, "name", "") or self.cfg.provider)[0]
+                    if (
+                        result.status == "error"
+                        and getattr(result, "network_error", False)
+                        and fallback_spec
+                        and primary_vendor not in {"ollama", "lmstudio", "vllm", "fake"}
+                        and not self.guard_tripped()
+                        and not self.stopping
+                        and await self._offline_fallback_available(fallback_spec)
+                    ):
+                        log(
+                            f"task {t.id}: network error on {result.failed_model or primary_vendor}; "
+                            f"falling back to {fallback_spec}"
+                        )
+                        self.tasks.note(f"offline fallback -> {fallback_spec}", t.id)
+                        await self.label("Offline · local model")
+                        fb = self.planning = self.brain(provider=fallback_spec, planning=True)
+                        result = await fb.run(t.title if routine is None else routine.request)
                 finally:
                     self.planning = None
             if b.cfg.guide:
