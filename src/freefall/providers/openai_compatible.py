@@ -81,6 +81,8 @@ class OpenAICompatibleProvider:
             p.update(OLLAMA_THINK_OFF)
         elif self.reasoning_effort:
             p["reasoning_effort"] = self.reasoning_effort
+        elif self.vendor == "nvidia":
+            p["chat_template_kwargs"] = {"enable_thinking": False}
         return p
 
     async def stream(

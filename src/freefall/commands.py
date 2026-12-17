@@ -712,4 +712,6 @@ def model_space(model: str) -> str:
     name = model.rsplit("/", 1)[-1]
     if re.match(r"qwen3-vl(?:$|[:-])", name):
         return NORM1000
+    if "nemotron" in name and "vl" in name:
+        return NORM1000
     return NORM1000 if "gemini" in model else PIXELS
