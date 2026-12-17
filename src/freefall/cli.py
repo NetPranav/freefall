@@ -1399,6 +1399,28 @@ def build_parser() -> argparse.ArgumentParser:
     nr.add_argument("app")
     nsub.add_parser("clear", help="forget all notes for all apps")
     notes.set_defaults(func=cmd_notes)
+
+    rt = sub.add_parser("routines", help="saved routines: deterministic workflows with optional parameters")
+    rt.add_argument("--config", help="TOML config path")
+    rt.add_argument("--json", action="store_true", help="output JSON")
+    rsub = rt.add_subparsers(dest="routines_cmd")
+    rl = rsub.add_parser("list", help="list saved routines (the default)")
+    rl.add_argument("--json", action="store_true", default=argparse.SUPPRESS, help="output JSON")
+    radd = rsub.add_parser("add", help="save a routine")
+    radd.add_argument("name")
+    radd.add_argument("--target", required=True, help="target app name")
+    radd.add_argument("--request", required=True, help="original request text")
+    radd.add_argument("--steps", required=True, help="JSON array of routine steps")
+    radd.add_argument("--json", action="store_true", default=argparse.SUPPRESS, help="output JSON")
+    rshow = rsub.add_parser("show", help="show a saved routine")
+    rshow.add_argument("name")
+    rshow.add_argument("--json", action="store_true", default=argparse.SUPPRESS, help="output JSON")
+    rrem = rsub.add_parser("remove", help="remove a saved routine")
+    rrem.add_argument("name")
+    rrem.add_argument("--json", action="store_true", default=argparse.SUPPRESS, help="output JSON")
+    rclear = rsub.add_parser("clear", help="remove all saved routines")
+    rclear.add_argument("--json", action="store_true", default=argparse.SUPPRESS, help="output JSON")
+    rt.set_defaults(func=cmd_routines)
     return p
 
 
@@ -1500,6 +1522,77 @@ def _notes_json(args, cfg, store) -> int:
         out.update(ok=False, error=out["error"] or str(exc))
     print(json.dumps(out, ensure_ascii=True))
     return 0 if out["ok"] else 1
+
+
+def cmd_routines(args) -> int:
+    from .routines_store import MAX_ROUTINES, RoutineStoreError, RoutinesStore
+
+    try:
+        cfg = _config_from_args(args)
+    except ConfigError as exc:
+        if not getattr(args, "json", False):
+            raise
+        print(json.dumps({"ok": False, "error": str(exc), "routines": []}))
+        return 2
+    store = RoutinesStore.in_data_dir(cfg.data_dir)
+    as_json = bool(getattr(args, "json", False))
+    try:
+        match args.routines_cmd or "list":
+            case "add":
+                steps = json.loads(args.steps)
+                plan = {"request": args.request, "target": args.target, "steps": steps}
+                entry = store.save(args.name, plan)
+                if as_json:
+                    print(json.dumps({"ok": True, "routine": entry, "routines": store.list()}, ensure_ascii=True))
+                else:
+                    print(f"saved routine {entry['name']!r} ({len(entry['plan']['steps'])} step(s))")
+            case "show":
+                entry = store.get(args.name)
+                if entry is None:
+                    if as_json:
+                        print(json.dumps({"ok": False, "error": "routine not found", "routine": None}))
+                        return 1
+                    print(f"routine not found: {args.name}", file=sys.stderr)
+                    return 1
+                print(json.dumps(entry, indent=2 if not as_json else None, ensure_ascii=not as_json))
+            case "remove":
+                removed = store.remove(args.name)
+                if not removed:
+                    if as_json:
+                        print(json.dumps({"ok": False, "error": "routine not found", "routines": store.list()}))
+                        return 1
+                    print(f"routine not found: {args.name}")
+                    return 1
+                if as_json:
+                    print(json.dumps({"ok": True, "routines": store.list()}, ensure_ascii=True))
+                else:
+                    print(f"removed routine {args.name!r}")
+            case "clear":
+                store.clear()
+                if as_json:
+                    print(json.dumps({"ok": True, "routines": []}, ensure_ascii=True))
+                else:
+                    print("removed all saved routines")
+            case _:
+                rows = store.list()
+                if as_json:
+                    print(json.dumps({"ok": True, "routines": rows}, ensure_ascii=True))
+                    return 0
+                if not rows:
+                    print("no saved routines yet")
+                for row in rows:
+                    plan = row["plan"]
+                    params = [s["param"] for s in plan["steps"] if s.get("param")]
+                    p_info = f" [params: {', '.join(dict.fromkeys(params))}]" if params else ""
+                    print(f"- {row['name']} ({plan['target']}, {len(plan['steps'])} step(s)){p_info}")
+                print(f"(up to {MAX_ROUTINES} routines; stored in {store.path})")
+    except (RoutineStoreError, json.JSONDecodeError) as exc:
+        if as_json:
+            print(json.dumps({"ok": False, "error": str(exc)}, ensure_ascii=True))
+            return 1
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    return 0
 
 
 def serve_notes(cfg: Config) -> list[str]:

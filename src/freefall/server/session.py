@@ -993,8 +993,11 @@ class Session:
             raise ValueError("empty task")
         self.validate_mode(mode or self.mode)
         routine = None
+        routine_params: dict[str, str] = {}
         if user and key is None and provider is None:
-            routine = routines.match(self.routines, text)
+            matched = routines.match_with_params(self.routines, text)
+            if matched:
+                routine, routine_params = matched
             if routine and (
                 not self.private_capture or routine.target != self.target_app or (mode or self.mode) == "guide"
             ):
@@ -1033,7 +1036,7 @@ class Session:
         self.current = t.id
         if not routine and user and self.private_capture and "routines" in self.capabilities and not b.cfg.guide:
             b.recording = Recording(t.title, self.target_app)
-        self.job = asyncio.create_task(self.plan(b, t, routine))
+        self.job = asyncio.create_task(self.plan(b, t, routine, routine_params))
         return self.describe(t)
 
     def note_frames_held(self, reason):
@@ -1114,7 +1117,7 @@ class Session:
             await self.label("Listening")
             await self.publish_tasks()
 
-    async def plan(self, b, t, routine=None):
+    async def plan(self, b, t, routine=None, routine_params=None):
         candidate = None
         try:
             await self.publish_tasks()
@@ -1126,7 +1129,7 @@ class Session:
                     if routine is None:
                         result = await b.run(t.title)
                     else:
-                        result = await routines.replay(b, routine)
+                        result = await routines.replay(b, routine, params=routine_params)
                         if result is None:
                             if self.guard_tripped() or self.stopping:
                                 raise ValueError("capture stopped")
@@ -1652,5 +1655,38 @@ class Session:
                     if thinking and self.status == "Thinking":
                         await self.label(before)
                 return [asdict(a) for a in answers]
+            case "routines_list":
+                from ..routines_store import RoutinesStore
+
+                saved = RoutinesStore.in_data_dir(self.cfg.data_dir).list()
+                session_rows = [{"name": k, "plan": r.payload()} for k, r in self.routines.items()]
+                return {"saved": saved, "session": session_rows}
+            case "routines_save":
+                from ..routines_store import RoutinesStore
+
+                entry = RoutinesStore.in_data_dir(self.cfg.data_dir).save(args["name"], args["plan"])
+                from ..tasks.routines import Routine
+
+                self.routines[routines._key(entry["name"])] = Routine.read(entry["plan"])
+                return entry
+            case "routines_remove":
+                from ..routines_store import RoutinesStore, _key
+
+                removed = RoutinesStore.in_data_dir(self.cfg.data_dir).remove(args["name"])
+                self.routines.pop(_key(args["name"]), None)
+                return {"removed": removed, "name": args["name"]}
+            case "routines_run":
+                from ..routines_store import RoutinesStore, _key
+                from ..tasks.routines import Routine
+
+                name = args["name"]
+                k = _key(name)
+                if k not in self.routines:
+                    entry = RoutinesStore.in_data_dir(self.cfg.data_dir).get(name)
+                    if entry is None:
+                        raise ValueError("unknown routine")
+                    self.routines[k] = Routine.read(entry["plan"])
+                suffix = f" {args['args']}" if args.get("args") else ""
+                return await self.start(f"run {name}{suffix}", mode=args.get("mode"), user=True)
             case _:
                 raise ValueError("unknown operation")

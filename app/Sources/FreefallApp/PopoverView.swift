@@ -11,6 +11,7 @@ struct PopoverView: View {
     /// (`CommandBox.maxHeight`); nil for previews and `--shot` renders.
     var maximumHeight: CGFloat?
     @ViewState private var activityHeight: CGFloat = 0
+    @ViewState private var routineArgs: [String: String] = [:]
     @FocusState var askFocused: Bool
 
     /// The controller for the popover or the floating window. AppKit places
@@ -67,6 +68,10 @@ struct PopoverView: View {
 
     private var activity: some View {
         VStack(spacing: 0) {
+            if let plan = state.pendingRoutine {
+                Divider().overlay(P.hairline)
+                saveRoutineCard(plan).padding(14)
+            }
             if let a = state.answer {
                 Divider().overlay(P.hairline)
                 answerCard(a).padding(14)
@@ -74,6 +79,10 @@ struct PopoverView: View {
             if let t = state.current {
                 Divider().overlay(P.hairline)
                 now(t).padding(14)
+            }
+            if !state.savedRoutines.isEmpty {
+                Divider().overlay(P.hairline)
+                routinesSection.padding(14)
             }
             Divider().overlay(P.hairline)
             recent.padding(14)
@@ -332,6 +341,58 @@ struct PopoverView: View {
         .frame(height: 24)
         .accessibilityElement(children: .combine)
         .accessibilityValue("\(s.status.rawValue), \(String(format: "%.1f", s.totalMs / 1000)) seconds")
+    }
+
+    func saveRoutineCard(_ plan: RoutinePlan) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            SectionHeader(text: "Save as routine",
+                          trailing: AnyView(Button("Dismiss") { state.dismissPendingRoutine() }.buttonStyle(LinkButton())))
+            Text("\(plan.target) · \(plan.steps.count) step\(plan.steps.count == 1 ? "" : "s")")
+                .font(T.caption).foregroundStyle(P.ink2)
+            TextField("Routine name", text: $state.routineNameDraft)
+                .textFieldStyle(.roundedBorder)
+                .font(T.body)
+                .onSubmit { state.savePendingRoutine(named: state.routineNameDraft) }
+            if let err = state.routineError {
+                Text(err).font(T.caption).foregroundStyle(P.cutaway)
+            }
+            HStack(spacing: 8) {
+                Button("Save routine") { state.savePendingRoutine(named: state.routineNameDraft) }
+                    .buttonStyle(PrimaryButton())
+                    .disabled(state.routineNameDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                Spacer()
+            }
+        }
+        .padding(10)
+        .background(RoundedRectangle(cornerRadius: Theme.Radius.card).fill(P.surfaceSunken))
+    }
+
+    var routinesSection: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            SectionHeader(text: "Routines", trailing: AnyView(Button("Manage", action: openSettings).buttonStyle(LinkButton())))
+            ForEach(state.savedRoutines.prefix(5), id: \.name) { r in
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 8) {
+                        Image(systemName: "play.circle.fill").font(.system(size: 12)).foregroundStyle(P.canopy)
+                        Text(r.name).font(T.body).foregroundStyle(P.ink).lineLimit(1).truncationMode(.middle)
+                        Spacer()
+                        Text(r.plan.target).font(T.caption).foregroundStyle(P.ink3)
+                        Button("Run") {
+                            state.runRoutine(r, args: routineArgs[r.name] ?? "")
+                        }
+                        .buttonStyle(SecondaryButton())
+                    }
+                    if !r.plan.parameterNames.isEmpty {
+                        TextField("Args (\(r.plan.parameterNames.joined(separator: ", ")))",
+                                  text: Binding(get: { routineArgs[r.name] ?? "" },
+                                                set: { routineArgs[r.name] = $0 }))
+                            .textFieldStyle(.roundedBorder)
+                            .font(T.caption)
+                            .onSubmit { state.runRoutine(r, args: routineArgs[r.name] ?? "") }
+                    }
+                }
+            }
+        }
     }
 
     var recent: some View {

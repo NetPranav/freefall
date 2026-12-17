@@ -341,10 +341,15 @@ final class AppState: ObservableObject {
     }
     /// The first-run dry run: nil = not run, else what happened.
     @Published var demo: DemoState = .idle
+    @Published var savedRoutines: [NamedRoutine] = []
+    @Published var pendingRoutine: RoutinePlan? = nil
+    @Published var routineNameDraft: String = ""
+    @Published var routineError: String? = nil
 
     enum DemoState: Equatable { case idle, running, done(planned: Int, said: String), failed(String) }
 
     let defaults: UserDefaults
+    let routineStore = RoutineStore()
     let overlay = OverlayController()
     let brain = BrainProcess()
     /// Keychain read for the brain we start; `--self-test` reads nothing.
@@ -434,6 +439,7 @@ final class AppState: ObservableObject {
         voiceRate = d.object(forKey: "voiceRate") as? Double ?? 0.5
         pointerTolerance = PointerTolerance(rawValue: d.string(forKey: "pointerTolerance") ?? "") ?? .standard
         tasks = HistoryStore.load()
+        savedRoutines = routineStore.load()
         // Before the set existed a plain flag was stored. An old `true`
         // counts as accepted for the current recipients (Live off): turning
         // Live on, or a new company, asks again.
@@ -788,6 +794,7 @@ final class AppState: ObservableObject {
             self.brainReportsVoiceLocal = created.voice_local
             self.rememberedTaskIDs.removeAll()
             self.sendMemory()  // before any queued request, so its plan gets it
+            self.sendRoutines()
             let queued = self.pendingText
             self.pendingText.removeAll()
             queued.forEach { self.session?.sendText($0.text, replay: $0.replay) }
@@ -1218,6 +1225,66 @@ final class AppState: ObservableObject {
         objectWillChange.send()
     }
 
+    // MARK: - Saved routines
+
+    func sendRoutines() {
+        guard status == .connected else { return }
+        session?.setRoutines(savedRoutines)
+    }
+
+    func savePendingRoutine(named name: String) {
+        guard let plan = pendingRoutine else { return }
+        do {
+            savedRoutines = try routineStore.save(name: name, plan: plan)
+            pendingRoutine = nil
+            routineNameDraft = ""
+            routineError = nil
+            sendRoutines()
+        } catch {
+            routineError = "Could not save routine (check name or 32-routine limit)."
+        }
+    }
+
+    func dismissPendingRoutine() {
+        pendingRoutine = nil
+        routineNameDraft = ""
+        routineError = nil
+    }
+
+    func deleteRoutine(named name: String) {
+        do {
+            savedRoutines = try routineStore.remove(name: name)
+            routineError = nil
+            sendRoutines()
+        } catch {
+            routineError = "Could not remove routine."
+        }
+    }
+
+    func clearRoutines() {
+        do {
+            try routineStore.clear()
+            savedRoutines = []
+            routineError = nil
+            sendRoutines()
+        } catch {
+            routineError = "Could not clear routines."
+        }
+    }
+
+    func runRoutine(_ routine: NamedRoutine, args: String = "") {
+        let trimmedArgs = args.trimmingCharacters(in: .whitespacesAndNewlines)
+        let command = trimmedArgs.isEmpty ? "run \(routine.name)" : "run \(routine.name) \(trimmedArgs)"
+        if captureMode != .app || privateApp != routine.plan.target {
+            captureMode = .app
+            privateApp = routine.plan.target
+        }
+        if mode == .guide {
+            mode = .background
+        }
+        ask(command)
+    }
+
     // MARK: - Task bookkeeping
 
     func taskUpdated(_ t: TaskUpdated) {
@@ -1226,6 +1293,11 @@ final class AppState: ObservableObject {
         if MemoryPolicy.remembers(t, memoryOn: companion.memoryEnabled, firstRun: forcedMode != nil),
            rememberedTaskIDs.insert(t.task_id).inserted {
             remember(task: t.title)
+        }
+        if t.state == "done", let plan = t.routine {
+            pendingRoutine = plan
+            routineNameDraft = String(plan.request.prefix(RoutineStore.maxNameChars))
+            routineError = nil
         }
         HistoryStore.save(tasks, session: brainSession)
         demoProgress(t)

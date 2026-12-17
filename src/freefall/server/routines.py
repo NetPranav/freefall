@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import shlex
+
 from ..brain.loop import RunResult
 from ..clock import ActionTiming
 from ..tasks.routines import Routine
@@ -30,24 +32,84 @@ def catalog(data: dict) -> dict[str, Routine]:
     return result
 
 
+def _routine_params(routine: Routine) -> list[str]:
+    seen: list[str] = []
+    for step in routine.steps:
+        if step.param and step.param not in seen:
+            seen.append(step.param)
+    return seen
+
+
+def _parse_params(routine: Routine, rest: str) -> dict[str, str]:
+    rest = rest.strip()
+    if not rest:
+        return {}
+    try:
+        tokens = shlex.split(rest)
+    except ValueError:
+        tokens = rest.split()
+    params: dict[str, str] = {}
+    if tokens and all("=" in tok and tok.split("=", 1)[0].isidentifier() for tok in tokens):
+        for tok in tokens:
+            k, v = tok.split("=", 1)
+            params[k] = v
+        return params
+    names = _routine_params(routine)
+    if len(names) == 1:
+        cleaned = rest
+        if cleaned.lower().startswith("for "):
+            cleaned = cleaned[4:].strip()
+        if len(cleaned) >= 2 and cleaned[0] == cleaned[-1] and cleaned[0] in ('"', "'"):
+            cleaned = cleaned[1:-1]
+        if cleaned:
+            params[names[0]] = cleaned
+    return params
+
+
 def match(routines: dict[str, Routine], text: str, *, exact: bool = False) -> Routine | None:
-    verb, _, name = _key(text).partition(" ")
-    if verb != "run":
+    matched = match_with_params(routines, text, exact=exact)
+    return matched[0] if matched else None
+
+
+def match_with_params(
+    routines: dict[str, Routine], text: str, *, exact: bool = False
+) -> tuple[Routine, dict[str, str]] | None:
+    verb, _, rest = " ".join(text.split()).partition(" ")
+    if verb.casefold() != "run" or not rest:
         return None
+    name = rest.casefold()
     # Speech transcription often adds a final period. Prefer the exact name.
     if exact or name in routines:
-        return routines.get(name)
-    return routines.get(name.removesuffix("."))
+        r = routines.get(name)
+        return (r, {}) if r else None
+    stripped = name.removesuffix(".")
+    if stripped in routines:
+        return routines[stripped], {}
+    if exact:
+        return None
+    # Match longest routine name prefix followed by parameters.
+    best_name = None
+    for candidate_name in sorted(routines, key=len, reverse=True):
+        if name.startswith(candidate_name + " "):
+            best_name = candidate_name
+            break
+    if best_name is None:
+        return None
+    routine = routines[best_name]
+    arg_str = rest[len(best_name) :].strip()
+    if arg_str.endswith(".") and "=" not in arg_str:
+        arg_str = arg_str[:-1].strip()
+    return routine, _parse_params(routine, arg_str)
 
 
-async def replay(brain, routine: Routine) -> RunResult | None:
+async def replay(brain, routine: Routine, params: dict[str, str] | None = None) -> RunResult | None:
     """None means the planner can take over. Never retry a possibly posted action.
     A replay posts input like a run, so it holds the acting lock (safety/acting.py)."""
     with brain.acting():
-        return await _replay(brain, routine)
+        return await _replay(brain, routine, params=params)
 
 
-async def _replay(brain, routine: Routine) -> RunResult | None:
+async def _replay(brain, routine: Routine, params: dict[str, str] | None = None) -> RunResult | None:
     session = brain.executor.s
     brain.task = routine.request
     if not await brain.ring.wait_first():
@@ -70,7 +132,7 @@ async def _replay(brain, routine: Routine) -> RunResult | None:
         frame = brain.ring.newest()
         if not table or not frame or table.frame_seq != frame.seq or not table.fits(frame.width, frame.height):
             return None
-        cmd = step.resolve(table, routine.request)
+        cmd = step.resolve(table, routine.request, params=params)
         if cmd is None:
             return None
         brain.table = table

@@ -255,7 +255,7 @@ public final class ClientSession {
 
     /// What this client tells the brain it can do.
     var capabilities: [String] {
-        var c = Freefall.capabilities
+        var c = Freefall.capabilities + ["routines"]
         if overlay != nil {
             c.append("draw")
             if config.drawingsVisible && config.captureMode == .screen && !config.isPrivate { c.append("draw.visible") }
@@ -522,6 +522,13 @@ public final class ClientSession {
     /// Planner context from the local memory ("" clears it on the brain).
     public func setMemory(_ text: String) {
         send(EventType.memorySet, ["text": text.prefixScalars(WireLimits.memoryChars)])  // the brain refuses longer
+    }
+
+    private struct RoutinesSetPayload: Encodable { let routines: [NamedRoutine] }
+
+    /// Upload the user's saved routines catalog for deterministic replay.
+    public func setRoutines(_ routines: [NamedRoutine]) {
+        send(EventType.routinesSet, RoutinesSetPayload(routines: routines))
     }
 
     /// Ask the brain to type `text` into the focused field. It runs as a

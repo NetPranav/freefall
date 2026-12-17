@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -12,6 +13,9 @@ from ..redact import redact
 from ..safety.gate import SENSITIVE_FIELD, SafetyGate, fast_name_ok
 
 MAX_STEPS = 40
+MAX_PARAM_CHARS = 200
+_PARAM_NAME = re.compile(r"^[a-zA-Z_][a-zA-Z0-9_-]{0,31}$")
+_PARAM_ROLES = frozenset({"AXTextField", "AXSearchField", "AXTextArea", "AXComboBox"})
 
 
 def _public_line(value: Any, limit: int) -> bool:
@@ -48,12 +52,37 @@ def _valid_goal(request: str, target: str) -> bool:
     )
 
 
+def _param_field(el: dict) -> bool:
+    return SafetyGate.fast_field(el) and el.get("role") in _PARAM_ROLES
+
+
+def _valid_param_name(name: Any) -> str:
+    if not isinstance(name, str) or not _PARAM_NAME.match(name):
+        raise ValueError("invalid routine param name")
+    return name
+
+
+def _valid_param_value(value: Any) -> str | None:
+    if (
+        not isinstance(value, str)
+        or not value.strip()
+        or len(value) > MAX_PARAM_CHARS
+        or not value.isprintable()
+        or redact(value) != value
+    ):
+        return None
+    if any(SENSITIVE_FIELD.search(r) for r in readings(value)):
+        return None
+    return value
+
+
 @dataclass(frozen=True)
 class Step:
     action: str
     role: str = ""
     label: str = ""
     word: int | None = None
+    param: str | None = None
 
     def payload(self) -> dict:
         if self.action == "plan" and not self.role:
@@ -61,6 +90,8 @@ class Step:
         result: dict[str, Any] = dict(action=self.action, role=self.role, label=self.label)
         if self.word is not None:
             result["word"] = self.word
+        if self.param is not None:
+            result["param"] = self.param
         return result
 
     @classmethod
@@ -74,18 +105,27 @@ class Step:
             raise ValueError("invalid routine action or role")
         if not _public_line(label, 200):
             raise ValueError("invalid routine label")
-        step = cls(action, role, label, data.get("word"))
+        word = data.get("word")
+        param = data.get("param")
+        if word is not None and param is not None:
+            raise ValueError("routine step cannot have both word and param")
+        step = cls(action, role, label, word, param)
         if action == "type":
-            if not _search_field({"role": role, "title": label}):
-                raise ValueError("not a search field")
-            _word(request, step.word)
-        elif "word" in data:
-            raise ValueError("unexpected routine word")
+            if param is not None:
+                _valid_param_name(param)
+                if not _param_field({"role": role, "title": label}):
+                    raise ValueError("not a safe text field for parameter")
+            else:
+                if not _search_field({"role": role, "title": label}):
+                    raise ValueError("not a search field")
+                _word(request, step.word)
+        elif "word" in data or "param" in data:
+            raise ValueError("unexpected routine word or param")
         if data != step.payload():
             raise ValueError("unexpected routine field")
         return step
 
-    def resolve(self, table: ElementTable, request: str) -> Command | None:
+    def resolve(self, table: ElementTable, request: str, params: dict[str, str] | None = None) -> Command | None:
         """Rebuild an element command for exactly one enabled target in this frame."""
         if self.action == "plan" or table.truncated:
             return None
@@ -99,9 +139,17 @@ class Step:
             return None
         line = f"{self.action} #{n}"
         if self.action == "type":
-            if not _search_field(el):
-                return None
-            line += " " + quote(_word(request, self.word))
+            if self.param is not None:
+                if not _param_field(el):
+                    return None
+                val = _valid_param_value((params or {}).get(self.param))
+                if val is None:
+                    return None
+                line += " " + quote(val)
+            else:
+                if not _search_field(el):
+                    return None
+                line += " " + quote(_word(request, self.word))
         cmd = parse_line(line, width=table.width, height=table.height, elements=table)
         return cmd if isinstance(cmd, Command) else None
 

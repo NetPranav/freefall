@@ -111,11 +111,37 @@ struct SettingsView: View {
             startupSection
             safetySection
             brainSection
+            routinesSection
             Section(header: FormHeader("Setup")) {
                 LabeledContent("Onboarding") {
                     Button("Run onboarding again") { state.runOnboarding() }
                         .accessibilityHint("Opens the first-run setup from the start. Your settings and consent stay.")
                 }
+            }
+        }
+    }
+
+    var routinesSection: some View {
+        Section(header: FormHeader("Saved routines")) {
+            if state.savedRoutines.isEmpty {
+                Text("No saved routines yet. Complete a task in Private mode to save one, or add one via CLI (`freefall routines add`).")
+                    .font(T.callout).foregroundStyle(P.ink2)
+            } else {
+                ForEach(state.savedRoutines, id: \.name) { r in
+                    HStack(alignment: .center, spacing: 8) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(r.name).font(T.body).foregroundStyle(P.ink)
+                            let params = r.plan.parameterNames
+                            let paramText = params.isEmpty ? "" : " · params: \(params.joined(separator: ", "))"
+                            Text("\(r.plan.target) · \(r.plan.steps.count) step\(r.plan.steps.count == 1 ? "" : "s")\(paramText)")
+                                .font(T.caption).foregroundStyle(P.ink2)
+                        }
+                        Spacer()
+                        Button("Run") { state.runRoutine(r) }
+                        Button("Remove", role: .destructive) { state.deleteRoutine(named: r.name) }
+                    }
+                }
+                Button("Clear all routines", role: .destructive) { state.clearRoutines() }
             }
         }
     }

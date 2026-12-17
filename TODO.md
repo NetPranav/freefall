@@ -14,7 +14,7 @@ macOS application name: **Hey** (`Hey.app`)
 
 ## Backlog (Build 1 by 1)
 
-- [ ] **1. Saved Routines UI, Persistence, CLI/MCP & Parameterized Variables**
+- [x] **1. Saved Routines UI, Persistence, CLI/MCP & Parameterized Variables**
   - Surface the existing AX-based routine recorder/replayer (`src/freefall/tasks/routines.py`, `src/freefall/server/routines.py`, `Protocol.swift` `RoutinePlan`) in `Hey.app` (save from completed tasks, edit/delete, bind to voice phrases or hotkeys).
   - Add CLI (`freefall routines list|run|delete`) and generalize beyond search-only fields with parameterized variables (e.g., `"run invoice for <client>"`).
 
