@@ -37,11 +37,11 @@ public struct WakeSpeechDetector: Sendable {
         minDB: Double = -48.0,
         marginDB: Double = 9.0,
         startMs: Int = 100,
-        hangoverMs: Int = 550,
-        maxUtteranceMs: Int = 8_000,
-        preRollChunks: Int = 8,
-        noiseEscapeMs: Int = 700,
-        noiseEscapeDB: Double = 8.0,
+        hangoverMs: Int = 1_100,
+        maxUtteranceMs: Int = 12_000,
+        preRollChunks: Int = 15,
+        noiseEscapeMs: Int = 1_500,
+        noiseEscapeDB: Double = 12.0,
         noiseSteadyDB: Double = 6.0
     ) {
         self.sampleRate = sampleRate

@@ -273,6 +273,7 @@ class Session:
         self.fresh_after = None
         self.capture = None
         self.transcription = None
+        self._transcription_is_wake: bool = False
         # Transcribes push to talk in the pause before the keys are released
         # (audio/early.py); one per recording, handed to listen() at the end.
         # It only transcribes: nothing is planned or run before the release.
@@ -639,6 +640,8 @@ class Session:
                     return
                 log(f"wake matched: {text!r} -> {res.command!r}")
                 text = res.command
+            else:
+                log(f"ptt heard: {text!r}")
             if not self.guard_tripped():
                 await self.start(text, user=True)  # spoken by the user
         except MissingSTTKey as exc:
@@ -738,6 +741,10 @@ class Session:
                 # Both are ordinary at the talk keys, not protocol errors: a
                 # tap shorter than the mic's start-up sends no PCM, and a
                 # second utterance can end while the first is transcribing.
+                # Manual push-to-talk always preempts a background wake transcription.
+                if not is_wake and self.transcription and not self.transcription.done() and self._transcription_is_wake:
+                    self.transcription.cancel()
+                    self.transcription = None
                 if (self.transcription and not self.transcription.done()) or (is_wake and self.turn_busy()):
                     self.drop_audio()  # never prepend it to the next utterance
                     if not is_wake:
@@ -754,6 +761,7 @@ class Session:
                 if is_wake and early is not None:
                     early.cancel()
                     early = None
+                self._transcription_is_wake = is_wake
                 self.transcription = asyncio.create_task(self.listen(bytes(self.audio), early, wake=is_wake))
                 self.audio.clear()
             case "input.text.append":

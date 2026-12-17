@@ -1220,9 +1220,9 @@ final class AppState: ObservableObject {
 
     func stopWakeListening() {
         guard wakeListening else { return }
-        mic.stop()
         mic.onChunk = nil
         mic.onLevel = nil
+        mic.stop()
         wakeLock.lock()
         wakeDetector.reset()
         wakeLock.unlock()
