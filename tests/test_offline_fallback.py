@@ -15,6 +15,7 @@ from freefall.server.session import Session
 
 def test_is_network_error_classification():
     assert is_network_error(httpx.ConnectError("All connection attempts failed")) is True
+    assert is_network_error(httpx.ReadTimeout("timed out")) is True
     assert is_network_error(OSError("nodename nor servname provided, or not known")) is True
     assert is_network_error(TimeoutError("timed out")) is True
     assert is_network_error(ProviderError("HTTP 401 from integrate.api.nvidia.com: Unauthorized")) is False

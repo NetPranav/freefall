@@ -356,6 +356,8 @@ def is_network_error(exc: BaseException) -> bool:
             (
                 httpx.ConnectError,
                 httpx.ConnectTimeout,
+                httpx.ReadTimeout,
+                httpx.WriteTimeout,
                 httpx.NetworkError,
                 httpx.ProxyError,
                 httpx.RemoteProtocolError,

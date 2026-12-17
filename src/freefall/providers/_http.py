@@ -13,6 +13,7 @@ from ..redact import redact_provider_text
 from .base import ProviderError, StreamTiming
 
 DEFAULT_TIMEOUT = httpx.Timeout(connect=10.0, read=60.0, write=30.0, pool=10.0)
+CLOUD_TIMEOUT = httpx.Timeout(connect=10.0, read=22.0, write=20.0, pool=10.0)
 USER_AGENT = "freefall/0.1"
 
 # base URL -> (event loop, pooled client). An httpx.AsyncClient belongs to
@@ -34,10 +35,11 @@ def client(base_url: str = "") -> httpx.AsyncClient:
     entry = _clients.get(base_url)
     if entry is None or entry[0] is not loop or entry[1].is_closed:
         # Match doctor: a local model should not require NO_PROXY to be reachable.
+        local = bool(base_url) and _is_loopback(httpx.URL(base_url).host)
         c = httpx.AsyncClient(
-            timeout=DEFAULT_TIMEOUT,
+            timeout=DEFAULT_TIMEOUT if (local or not base_url) else CLOUD_TIMEOUT,
             headers={"user-agent": USER_AGENT},
-            trust_env=not _is_loopback(httpx.URL(base_url).host),
+            trust_env=not local if base_url else True,
         )
         _clients[base_url] = (loop, c)
     else:

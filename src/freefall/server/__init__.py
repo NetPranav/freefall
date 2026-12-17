@@ -252,7 +252,16 @@ def ws_logger() -> logging.Logger:
 async def serve(host, port, cfg):
     hub = Hub(cfg, owner_token=take_owner_token())
     path = socket_path(port)
-    async with listen(hub.websocket, host, port, max_size=8 << 20, origins=[None], logger=ws_logger()):
+    async with listen(
+        hub.websocket,
+        host,
+        port,
+        max_size=8 << 20,
+        origins=[None],
+        ping_interval=30,
+        ping_timeout=60,
+        logger=ws_logger(),
+    ):
         if sys.platform == "win32":
             control = await _start_windows_control(hub, path)
         else:

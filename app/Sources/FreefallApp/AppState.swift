@@ -865,10 +865,15 @@ final class AppState: ObservableObject {
             // Monitoring) would only fail again.
             let lost = self.status == .connected || self.reconnectAttempt > 0
             self.status = .unreachable(why)
+            self.label = .idle
             self.failPending(why)
             self.stopWakeListening()
             if self.live { self.endLive(notify: false) }
-            if lost { self.recover(after: why) }
+            if lost {
+                self.recover(after: why)
+            } else {
+                self.overlay.model.set(state: .idle)
+            }
         }
         s.events.liveState = { [weak self, weak s] l in
             guard let self, let s, self.session === s else { return }
@@ -1198,9 +1203,21 @@ final class AppState: ObservableObject {
                       self.overlay.model.state != .working,
                       self.overlay.model.state != .thinking else { return }
                 self.session?.resumeInput()
+                // Coalesce 40 ms PCM chunks into <=128 KB blocks so URLSessionWebSocketTask
+                // sends 1-2 frames instead of flooding 200+ concurrent send tasks.
+                var batch = Data()
+                let maxBlock = 128 * 1024
                 for c in completed {
+                    if batch.count + c.count > maxBlock, !batch.isEmpty {
+                        self.audioSeq &+= 1
+                        self.session?.sendAudio(batch, seq: self.audioSeq)
+                        batch.removeAll(keepingCapacity: true)
+                    }
+                    batch.append(c)
+                }
+                if !batch.isEmpty {
                     self.audioSeq &+= 1
-                    self.session?.sendAudio(c, seq: self.audioSeq)
+                    self.session?.sendAudio(batch, seq: self.audioSeq)
                 }
                 self.session?.endAudio(wake: true)
             }
