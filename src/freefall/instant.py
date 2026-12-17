@@ -53,7 +53,10 @@ _TASKY = re.compile(
 )
 _ARTICLE = re.compile(r"^(a|an|the|my|some|this|that|new)\b", re.I)
 _OPEN_NAME = re.compile(r"^[\w .'&+~/-]+$")
-_POLITE = re.compile(r"^(?:please\s+|hey\s+freefall[,\s]+|freefall[,\s]+|can you\s+|could you\s+)+", re.I)
+_POLITE = re.compile(
+    r"^(?:please\s+|hey\s+freefall[,\s]+|freefall[,\s]+|hey[,\s]+|i\s+want\s+you\s+to\s+|can\s+you\s+|could\s+you\s+|would\s+you\s+)+",
+    re.I,
+)
 # For trailing words (also app, folder and key below), match only the last
 # separator and strip the rest. On a miss, \s+ retries at every space in a run.
 _PLEASE_SUFFIX = re.compile(r"\splease[.!]*$", re.I)
@@ -73,6 +76,21 @@ _ANOTHER_PAGE = re.compile(r"^(?:another|one\s+more|next)\s+(?:full\s+)?(?:page|
 _TAB = re.compile(r"^(?:(?:go|switch)\s+to\s+)?(?:the\s+)?(next|previous|prev)\s+tab$", re.I)
 _ZOOM = re.compile(r"^zoom\s+(in|out)$", re.I)
 _CLICK = re.compile(r"^(?:(double|right)[\s-]+)?click(?:\s+(?:here|there|it|that))?$", re.I)
+_MINIMIZE = re.compile(
+    r"^minimize(?:\s+(?:it|this|that|(?:this|the|current)\s+(?:window|app|application)))?$", re.I
+)
+_HIDE = re.compile(r"^hide(?:\s+(?:it|this|that|(?:this|the|current)\s+(?:window|app|application)))?$", re.I)
+_SWITCH_APP = re.compile(
+    r"^(?:(?:switch|go)\s+back(?:\s+to\s+(?:the\s+)?(?:previous|last)\s+(?:app|application|window))?"
+    r"|(?:previous|last)\s+(?:app|application)|switch\s+(?:app|application))$",
+    re.I,
+)
+_REOPEN = re.compile(
+    r"^(?:reopen|unminimize|restore)(?:\s+(?:it|that|this|(?:the|this|that|last)\s+(?:window|app|application)))?$"
+    r"|^bring\s+(?:it|that|this|(?:the|that|last)\s+(?:window|app|application))\s+back$"
+    r"|^open\s+(?:it|that|that\s+(?:window|app|application))\s+again$",
+    re.I,
+)
 # Common app shortcuts, English and Spanish, by exact phrasing only: anything
 # longer ("find Jev on this page", "go back to the inbox") goes to the model.
 # Each is one key chord, so nothing is typed and no text field is involved.
@@ -194,6 +212,7 @@ def match(
     platform: str | None = None,
     app: str | None = None,
     macros: dict[str, str] | None = None,
+    last_app: str | None = None,
 ) -> Intent | None:
     """The instant command `text` asks for, or None (send it to the model).
 
@@ -275,6 +294,18 @@ def match(
                 # bar" must not become `open "find bar"`.
                 return None
             return Intent("press", keys=_shortcut_keys(m.lastgroup, platform))
+
+    mac = resolve_platform(platform) == "macos"
+    if mac and _MINIMIZE.match(low):
+        return Intent("press", keys=("cmd", "m"))
+    if mac and _HIDE.match(low):
+        return Intent("press", keys=("cmd", "h"))
+    if _SWITCH_APP.match(low):
+        return Intent("press", keys=("cmd", "tab") if mac else ("alt", "tab"))
+    if _REOPEN.match(low):
+        if last_app and last_app.strip():
+            return Intent("open", text=last_app.strip())
+        return None
 
     if verb == "type" and rest:
         q = _quoted(rest)

@@ -487,9 +487,11 @@ public final class ClientSession {
 
     // MARK: - Outgoing
 
-    func send<T: Encodable>(_ type: String, _ payload: T) {
+    func send<T: Encodable>(_ type: String, _ payload: T, id: String? = nil) {
         guard mayTalk, let data = try? JSONValue.from(payload) else { return }
-        connection.send(Envelope(type: type, session: sessionID, ts: clock.now(), data: data))
+        var env = Envelope(type: type, session: sessionID, ts: clock.now(), data: data)
+        if let id { env.id = id }
+        connection.send(env)
     }
 
     public func resumeInput() {
@@ -512,9 +514,10 @@ public final class ClientSession {
     /// Push to talk released. Carries the pointer at that moment, so a spoken
     /// "click" (an instant command) lands where the user points. Typed text
     /// carries none: the pointer is then on the popover, not on the app.
-    public func endAudio() {
+    public func endAudio(wake: Bool = false) {
         let p = Displays.pointer
-        send(EventType.inputAudioEnd, ["pointer": ClientState.Point(x: Double(p.x).rounded(), y: Double(p.y).rounded())])
+        let id = wake ? "wake-\(UUID().uuidString)" : nil
+        send(EventType.inputAudioEnd, ["pointer": ClientState.Point(x: Double(p.x).rounded(), y: Double(p.y).rounded())], id: id)
     }
 
     public func taskAction(_ type: String, id: String) { send(type, ["task_id": id]) }

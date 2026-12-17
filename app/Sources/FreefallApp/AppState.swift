@@ -228,7 +228,12 @@ final class AppState: ObservableObject {
     @Published var voiceLocal: Bool { didSet { defaults.set(voiceLocal, forKey: "voiceLocal") } }
     /// Spoken language, ISO 639-1 ("" = detect).
     @Published var voiceLanguage: String { didSet { defaults.set(voiceLanguage, forKey: "voiceLanguage") } }
-    @Published var wakeWordEnabled: Bool { didSet { defaults.set(wakeWordEnabled, forKey: "wakeWordEnabled") } }
+    @Published var wakeWordEnabled: Bool {
+        didSet {
+            defaults.set(wakeWordEnabled, forKey: "wakeWordEnabled")
+            syncWakeListening()
+        }
+    }
     @Published var wakeWord: String { didSet { defaults.set(wakeWord, forKey: "wakeWord") } }
     @Published var wakeWindowSeconds: Double { didSet { defaults.set(wakeWindowSeconds, forKey: "wakeWindowSeconds") } }
     /// How much pointer motion counts as "you took control" in Drive and Dry-run.
@@ -318,6 +323,7 @@ final class AppState: ObservableObject {
     @Published var tasks: [TaskRecord] = []
     @Published var draft = ""
     @Published var listening = false
+    @Published var wakeListening = false
     @Published var live = false
     @Published var liveDetail: String?
     /// The model that transcribes on this Mac (LocalSpeechModel id); "" = in the cloud.
@@ -327,6 +333,7 @@ final class AppState: ObservableObject {
             defaults.set(speechModel, forKey: "speechModel")
             if !speechModel.isEmpty && live { endLive(notify: true) }
             brainSettingsChanged()
+            syncWakeListening()
         }
     }
     @Published var liveProvider: String { didSet { defaults.set(liveProvider, forKey: "liveProvider") } }
@@ -385,6 +392,8 @@ final class AppState: ObservableObject {
         let timer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { _ in tick() }
         return { timer.invalidate() }
     }
+    private let wakeLock = NSLock()
+    private var wakeDetector = WakeSpeechDetector()
     private var audioWatch = MicrophoneAudioWatch()
     private let audioWatchLock = NSLock()
     private var stopAudioWatch: (() -> Void)?
@@ -494,7 +503,8 @@ final class AppState: ObservableObject {
             local: voiceLocal,
             language: voiceLanguage,
             model: speechModel,
-            wakeWord: wakeWordEnabled ? wakeWord : ""
+            wakeWord: wakeWordEnabled ? wakeWord : "",
+            wakeWindowS: wakeWindowSeconds
         ).serveArguments + BrainLaunch.Budget(sessionUSD: sessionBudgetUSD, dailyUSD: dailyBudgetUSD).serveArguments
     }
 
@@ -834,6 +844,7 @@ final class AppState: ObservableObject {
             } else if self.live {
                 self.endLive(notify: false)
             }
+            self.syncWakeListening()
         }
         s.events.disconnected = { [weak self, weak s] why in
             // A session we closed on purpose (reconnect, demo) reports late; ignore it.
@@ -844,6 +855,7 @@ final class AppState: ObservableObject {
             let lost = self.status == .connected || self.reconnectAttempt > 0
             self.status = .unreachable(why)
             self.failPending(why)
+            self.stopWakeListening()
             if self.live { self.endLive(notify: false) }
             if lost { self.recover(after: why) }
         }
@@ -1084,6 +1096,7 @@ final class AppState: ObservableObject {
             return
         }
         if listening { stopListening() }
+        stopWakeListening()
         mic.deviceID = chosenMicrophone
         beginAudioCapture(requiresLive: true)
         do { try mic.start() } catch {
@@ -1106,6 +1119,7 @@ final class AppState: ObservableObject {
         if notify { session?.stopLive() }
         overlay.model.setMicLevel(0)
         overlay.model.set(state: .idle)
+        syncWakeListening()
     }
 
     /// Push to talk: hold ⌃Space. In Live mode the mic is already open.
@@ -1113,6 +1127,7 @@ final class AppState: ObservableObject {
         session?.stopSpeaking()  // the talk shortcut silences Freefall at once
         guard !listening, !live else { return }
         guard disclosureAccepted else { needsDisclosure = true; showDisclosure(); return }
+        stopWakeListening()
         if session == nil || status != .connected { connect() }
         session?.resumeInput()
         mic.deviceID = chosenMicrophone
@@ -1134,6 +1149,63 @@ final class AppState: ObservableObject {
         listening = false
         session?.endAudio()
         overlay.model.set(state: .thinking)
+        syncWakeListening()
+    }
+
+    // MARK: - Passive hands-free wake word
+
+    func syncWakeListening() {
+        let phrase = wakeWord.trimmingCharacters(in: .whitespacesAndNewlines)
+        let shouldListen = wakeWordEnabled && voiceKeptLocal && status == .connected
+            && !live && !listening && disclosureAccepted
+            && MicStreamer.permission == .authorized && !phrase.isEmpty
+        if !shouldListen {
+            stopWakeListening()
+            return
+        }
+        guard !wakeListening else { return }
+        wakeLock.lock()
+        wakeDetector.reset()
+        wakeLock.unlock()
+        mic.deviceID = chosenMicrophone
+        mic.onLevel = nil
+        mic.onChunk = { [weak self] chunk in
+            guard let self else { return }
+            self.wakeLock.lock()
+            let completed = self.wakeDetector.feed(chunk)
+            self.wakeLock.unlock()
+            guard let completed else { return }
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.wakeListening, !self.listening, !self.live,
+                      self.status == .connected,
+                      self.overlay.model.state != .working,
+                      self.overlay.model.state != .thinking else { return }
+                self.session?.resumeInput()
+                for c in completed {
+                    self.audioSeq &+= 1
+                    self.session?.sendAudio(c, seq: self.audioSeq)
+                }
+                self.session?.endAudio(wake: true)
+            }
+        }
+        do {
+            try mic.start()
+            wakeListening = true
+        } catch {
+            mic.onChunk = nil
+            wakeListening = false
+        }
+    }
+
+    func stopWakeListening() {
+        guard wakeListening else { return }
+        mic.stop()
+        mic.onChunk = nil
+        mic.onLevel = nil
+        wakeLock.lock()
+        wakeDetector.reset()
+        wakeLock.unlock()
+        wakeListening = false
     }
 
     // MARK: - Companion: microphone, answer, memory
@@ -1237,8 +1309,13 @@ final class AppState: ObservableObject {
         sendMemory()
     }
 
-    /// The planner context for the brain: the memory when on, else "".
-    var memoryContext: String { companion.memoryEnabled ? memory.context() : "" }
+    /// Non-empty marker when memory is on even before the first task is saved,
+    /// so the brain keeps short-term session history; "" only when memory is off.
+    var memoryContext: String {
+        guard companion.memoryEnabled else { return "" }
+        let body = memory.context()
+        return body.isEmpty ? "Session memory active." : body
+    }
 
     func sendMemory() {
         guard status == .connected else { return }
@@ -1247,6 +1324,9 @@ final class AppState: ObservableObject {
 
     func clearMemory() {
         try? memory.clear()
+        if status == .connected {
+            session?.setMemory("")
+        }
         sendMemory()
         objectWillChange.send()
     }

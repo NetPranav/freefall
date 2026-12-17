@@ -299,11 +299,19 @@ public enum BrainLaunch {
         /// "" = none. When set it is the speech-to-text, whatever `local` says.
         public var model: String
         public var wakeWord: String
-        public init(local: Bool = false, language: String = "", model: String = "", wakeWord: String = "") {
+        public var wakeWindowS: Double
+        public init(
+            local: Bool = false,
+            language: String = "",
+            model: String = "",
+            wakeWord: String = "",
+            wakeWindowS: Double = 6.0
+        ) {
             self.local = local
             self.language = language
             self.model = model
             self.wakeWord = wakeWord
+            self.wakeWindowS = wakeWindowS
         }
 
         public static let localSTT = "whisper-local"
@@ -331,6 +339,8 @@ public enum BrainLaunch {
             let trimmedWake = wakeWord.split(whereSeparator: \.isWhitespace).joined(separator: " ")
             if !trimmedWake.isEmpty, trimmedWake.count <= 60 {
                 out += ["--wake-word", trimmedWake]
+                let clampedWindow = max(3, min(15, Int(wakeWindowS.rounded())))
+                out += ["--wake-window", "\(clampedWindow)"]
             }
             return out
         }

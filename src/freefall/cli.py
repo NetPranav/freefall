@@ -45,6 +45,7 @@ def _config_from_args(args) -> Config:
         "stt_language": getattr(args, "stt_language", None),
         "wake_word": getattr(args, "wake_word", None),
         "wake_model": getattr(args, "wake_model", None),
+        "wake_window_s": getattr(args, "wake_window", None),
         "session_budget_usd": getattr(args, "session_budget", None),
         "daily_budget_usd": getattr(args, "daily_budget", None),
         "runs_dir": getattr(args, "runs_dir", None),
@@ -1312,6 +1313,9 @@ def build_parser() -> argparse.ArgumentParser:
     r.add_argument("--stt-language", metavar="CODE", help=STT_LANGUAGE_HELP)
     r.add_argument("--wake-word", metavar="PHRASE", help="require this wake phrase before acting (e.g. 'Hey')")
     r.add_argument("--wake-model", metavar="PATH", help="optional local .onnx wake-word model path")
+    r.add_argument(
+        "--wake-window", type=float, metavar="SECONDS", help="seconds to keep listening after bare wake phrase"
+    )
     r.add_argument("--session-budget", type=float, metavar="USD", help="max USD spend for this session (0 = unlimited)")
     r.add_argument("--daily-budget", type=float, metavar="USD", help="max USD spend per day (0 = unlimited)")
     mode = r.add_mutually_exclusive_group()
@@ -1385,6 +1389,9 @@ def build_parser() -> argparse.ArgumentParser:
     serve.add_argument("--stt-language", metavar="CODE", help=STT_LANGUAGE_HELP)
     serve.add_argument("--wake-word", metavar="PHRASE", help="require this wake phrase before acting (e.g. 'Hey')")
     serve.add_argument("--wake-model", metavar="PATH", help="optional local .onnx wake-word model path")
+    serve.add_argument(
+        "--wake-window", type=float, metavar="SECONDS", help="seconds to keep listening after bare wake phrase"
+    )
     serve.add_argument("--session-budget", type=float, metavar="USD", help="max USD spend per session (0 = unlimited)")
     serve.add_argument("--daily-budget", type=float, metavar="USD", help="max USD spend per day (0 = unlimited)")
     serve.add_argument("--runs-dir", help="write a JSONL timing log per app session here (local only)")

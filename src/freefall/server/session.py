@@ -21,6 +21,7 @@ from ..audio.local_speech import LocalSpeechError, is_local
 from ..audio.early import EarlyTranscriber, early_enabled
 from ..audio.stt import AudioTooLong, MissingSTTKey, SpeechOff, make_stt, voice_stays_local
 from ..audio.utterance import clean_transcript, heard_speech, is_stop
+from ..audio.wake import WakeWordGate
 from ..brain import BrainConfig
 from ..brain.prompt import BACKGROUND_HINT
 from ..commands import PIXELS
@@ -53,6 +54,7 @@ WARM_VENDORS = {"chatgpt", "codex"}
 TASK_HISTORY = 6  # earlier requests and how they ended, for follow-ups ("that game", "under that")
 HISTORY_TTL_S = 30 * 60  # an earlier task is context for half an hour
 MAX_MEMORY_CHARS = 2000
+_SESSION_MEMORY_MARKER = "Session memory active."
 
 
 class LiveStartError(ValueError):
@@ -338,6 +340,14 @@ class Session:
         # the app with memory.set. Held in this session only, never written
         # here; it reaches only the planner prompt.
         self.memory = ""
+        self.recent_apps: list[str] = []
+        self.last_minimized_app: str | None = None
+        wake_phrase = getattr(cfg, "wake_word", "")
+        self.wake_gate = (
+            WakeWordGate(phrase=wake_phrase, window_s=getattr(cfg, "wake_window_s", 6.0))
+            if wake_phrase
+            else None
+        )
         self.user_tasks = set()  # task ids the user started in the app (origin "user")
         self.routines = {}  # supplied by this client only, never read from another session
         self.displays = {}  # display id -> session.create display info (origin, size in points)
@@ -581,7 +591,17 @@ class Session:
                 return  # a bad setting or STT: transcribe at release as before
         self.early.feed(payload, self.audio)
 
-    async def listen(self, pcm, early=None):
+    def _note_frontmost_app(self, name: str | None) -> None:
+        """Track recently active non-Hey apps (most recent first, capped at 8)."""
+        if not isinstance(name, str):
+            return
+        cleaned = name.strip()
+        if not cleaned or cleaned.casefold() in {"hey", "freefall"}:
+            return
+        self.recent_apps = [cleaned] + [a for a in self.recent_apps if a.casefold() != cleaned.casefold()]
+        del self.recent_apps[8:]
+
+    async def listen(self, pcm, early=None, wake: bool = False):
         try:
             failure = None
             text = None
@@ -598,7 +618,8 @@ class Session:
             # those are not a request, so nothing is planned for them.
             text = clean_transcript(text)
             if not text:
-                await self.emit("error", code="audio", message="No speech heard")
+                if not wake:
+                    await self.emit("error", code="audio", message="No speech heard")
                 return
             failure = "Speech recognized. Task did not start."
             if is_stop(text):
@@ -607,6 +628,14 @@ class Session:
                 failure = "Heard stop. Could not stop the task."
                 await self.stop()
                 return
+            if wake and self.wake_gate is not None:
+                res = self.wake_gate.check_transcript(text, time.monotonic())
+                if not res.matched:
+                    return
+                if res.wake_only:
+                    await self.label(f"Listening ({self.cfg.wake_word})")
+                    return
+                text = res.command
             if not self.guard_tripped():
                 await self.start(text, user=True)  # spoken by the user
         except MissingSTTKey as exc:
@@ -692,30 +721,34 @@ class Session:
                 # its capture time is known (_settle, ring.shows_after).
                 self.ring.notify()
             case "input.audio.end":
+                is_wake = isinstance(event.get("id"), str) and event["id"].startswith("wake-")
                 if self.audio_overflow:
                     self.audio_overflow = False
                     self.drop_audio()
-                    await self.audio_error(
-                        f"Over {MAX_TALK_S} s. Say it in parts.",
-                        f"That push to talk ran past {MAX_TALK_S} s, the most Freefall transcribes at a "
-                        "time. Nothing was sent. Say it in shorter parts, or type it.",
-                    )
+                    if not is_wake:
+                        await self.audio_error(
+                            f"Over {MAX_TALK_S} s. Say it in parts.",
+                            f"That push to talk ran past {MAX_TALK_S} s, the most Freefall transcribes at a "
+                            "time. Nothing was sent. Say it in shorter parts, or type it.",
+                        )
                     return
                 # Both are ordinary at the talk keys, not protocol errors: a
                 # tap shorter than the mic's start-up sends no PCM, and a
                 # second utterance can end while the first is transcribing.
-                if self.transcription and not self.transcription.done():
+                if (self.transcription and not self.transcription.done()) or (is_wake and self.turn_busy()):
                     self.drop_audio()  # never prepend it to the next utterance
-                    await self.emit("error", code="audio_busy", message="Still transcribing, try again")
+                    if not is_wake:
+                        await self.emit("error", code="audio_busy", message="Still transcribing, try again")
                     return
                 if not self.audio:
-                    await self.emit("error", code="audio_empty", message="No audio: hold the talk keys")
+                    if not is_wake:
+                        await self.emit("error", code="audio_empty", message="No audio: hold the talk keys")
                     return
                 # Where a spoken "click" lands: the pointer when the talk keys
                 # were released (instant commands).
                 self.request_pointer = _point(d.get("pointer"))
                 early, self.early = self.early, None
-                self.transcription = asyncio.create_task(self.listen(bytes(self.audio), early))
+                self.transcription = asyncio.create_task(self.listen(bytes(self.audio), early, wake=is_wake))
                 self.audio.clear()
             case "input.text.append":
                 self.request_pointer = _point(d.get("pointer"))
@@ -745,6 +778,7 @@ class Session:
                 self.state.pop("frontmost_bundle", None)
                 self.state.update(d)
                 self.state_t = time.monotonic()
+                self._note_frontmost_app(self.state.get("frontmost_app"))
                 if "drive_consent" in d:
                     self.consent = self.drive_consent(d["drive_consent"])
                     if not self.consent and self.mode == "drive":
@@ -772,6 +806,8 @@ class Session:
                 self.memory = text.strip()
                 if not self.memory:  # Memory turned off or cleared: forget the earlier tasks too
                     self._history.clear()
+                    self.recent_apps.clear()
+                    self.last_minimized_app = None
             case "answer.insert":
                 await self.insert_answer(d.get("text"))
             case "draw.event":
@@ -940,10 +976,16 @@ class Session:
         state_hint = {k: v for k, v in self.state.items() if k not in ("ax_focus", "drive_consent")}
         if state_hint:
             b.hints.append("Client state (untrusted): " + json.dumps(state_hint)[:1024])
-        if planning and self.memory:
+        if planning and self.memory and self.memory != _SESSION_MEMORY_MARKER:
             hint = memory_hint(self.memory)
             b.hints.append(hint)
             b.private_hints.append(hint)  # in the prompt, never in the run log
+        if planning and self.memory and not guide and self.recent_apps:
+            apps_hint = "Recent apps on this Mac (most recent first, untrusted): " + ", ".join(self.recent_apps)
+            if self.last_minimized_app:
+                apps_hint += f"; last minimized/hidden app: {self.last_minimized_app}"
+            b.hints.append(apps_hint)
+            b.private_hints.append(apps_hint)
         if planning and not guide and (earlier := self.history):
             hint = history_hint(earlier)
             b.hints.append(hint)
@@ -1020,6 +1062,10 @@ class Session:
 
             front = self.state.get("frontmost_app")
             app = self.target_app or (front if isinstance(front, str) else None)
+            last_app = self.last_minimized_app
+            if not last_app and self.recent_apps:
+                other = [a for a in self.recent_apps if not app or a.casefold() != app.casefold()]
+                last_app = other[0] if other else self.recent_apps[0]
             merged_macros = merge_macros(self.cfg.macros, MacrosStore.in_data_dir(self.cfg.data_dir).all())
             intent = instant.match(
                 text,
@@ -1028,6 +1074,7 @@ class Session:
                 platform=self.platform,
                 app=app,
                 macros=merged_macros,
+                last_app=last_app,
             )
             if intent is not None:
                 if intent.kind == "macro_routine":
@@ -1180,6 +1227,11 @@ class Session:
                         if outcome != result.status
                         else f"not finished ({result.status})"
                     )
+                front = self.target_app or (
+                    self.state.get("frontmost_app") if isinstance(self.state.get("frontmost_app"), str) else None
+                )
+                if front and front.casefold() not in outcome.casefold():
+                    outcome = f"{outcome} [app: {front}]"
                 self.remember(t, outcome)
             # "asked": the model put a question to the user (spoken as a say
             # line); the user answers with a new request. Not a failure.
@@ -1259,6 +1311,9 @@ class Session:
         client acknowledgements as a model's lines; no model is called."""
         b = None
         status = "stopped"
+        front = self.target_app or (
+            self.state.get("frontmost_app") if isinstance(self.state.get("frontmost_app"), str) else None
+        )
         try:
             async with asyncio.timeout(self.cfg.max_seconds):
                 await self.fresh(allow_held=True)
@@ -1291,6 +1346,9 @@ class Session:
                 await self.emit("error", code="instant", message=f"“{t.title[:80]}” did not run: {why}"[:300])
             else:
                 status = "done"
+                if intent.kind == "press" and intent.keys in (("cmd", "m"), ("cmd", "h")) and front:
+                    self.last_minimized_app = front
+                self.remember(t, f"Done ({intent.kind}" + (f" on {front}" if front else "") + ")")
         except AgentActing as exc:
             self.stopped.add(t.id)
             self.tasks.note(str(exc), t.id)

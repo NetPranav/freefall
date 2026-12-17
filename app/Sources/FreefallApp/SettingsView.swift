@@ -476,12 +476,20 @@ struct SettingsView: View {
                 Toggle(isOn: Binding(get: { state.wakeWordEnabled }, set: { on in
                     state.wakeWordEnabled = on
                     state.brainSettingsChanged()
+                    state.syncWakeListening()
                 })) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Enable hands-free wake word")
-                        Text("Runs locally without cloud Live streaming. Say the wake phrase before a command.")
+                        Text("Listens locally using an on-device speech model (like Parakeet v3). Say “\(state.wakeWord.isEmpty ? "Hey" : state.wakeWord)” before a command.")
                             .font(T.callout).foregroundStyle(P.ink2)
                     }
+                }
+                if state.wakeListening {
+                    Text("Listening for “\(state.wakeWord)”")
+                        .font(T.caption).foregroundStyle(P.landed)
+                } else if state.wakeWordEnabled && !state.voiceKeptLocal {
+                    Text("Select a speech model on this Mac above to listen hands-free.")
+                        .font(T.caption).foregroundStyle(P.ink2)
                 }
                 TextField("Wake phrase", text: $state.wakeWord)
                     .disabled(!state.wakeWordEnabled)

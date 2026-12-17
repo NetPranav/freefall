@@ -696,6 +696,30 @@ public final class Executor {
         return ApplicationNames.installed(name)
     }
 
+    /// Best-effort unminimize when reopening an app whose windows are all minimized.
+    private static func unminimizeIfNeeded(app: NSRunningApplication?, path: String) {
+        let targetURL = URL(fileURLWithPath: path).standardizedFileURL
+        let running = app ?? NSWorkspace.shared.runningApplications.first {
+            $0.bundleURL?.standardizedFileURL == targetURL
+        }
+        guard let running else { return }
+        running.unhide()
+        let axApp = AXUIElementCreateApplication(running.processIdentifier)
+        var rawWindows: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(axApp, kAXWindowsAttribute as CFString, &rawWindows) == .success,
+              let windows = rawWindows as? [AXUIElement], !windows.isEmpty else { return }
+        let allMinimized = windows.allSatisfy { win in
+            var minRef: CFTypeRef?
+            guard AXUIElementCopyAttributeValue(win, kAXMinimizedAttribute as CFString, &minRef) == .success,
+                  let b = minRef as? Bool else { return false }
+            return b
+        }
+        if allMinimized {
+            AXUIElementSetAttributeValue(windows[0], kAXMinimizedAttribute as CFString, kCFBooleanFalse)
+            running.activate()
+        }
+    }
+
     /// Opens the app (NSWorkspace) or the folder (in Finder). `activate`:
     /// bring it forward (drive); background opens without taking focus.
     /// Returns an error string or nil. Replaceable in tests.
@@ -719,8 +743,11 @@ public final class Executor {
                 }
             }
         case .app(let path):
-            ws.openApplication(at: URL(fileURLWithPath: path), configuration: cfg) { _, e in
+            ws.openApplication(at: URL(fileURLWithPath: path), configuration: cfg) { app, e in
                 failed = e != nil
+                if !failed, activate {
+                    Executor.unminimizeIfNeeded(app: app, path: path)
+                }
                 done.signal()
             }
         case .folder(let path):
