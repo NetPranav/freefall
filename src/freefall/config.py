@@ -115,6 +115,8 @@ CWD_CONFIG_UNTRUSTED = frozenset(
         # Sent as-is to OpenAI-compatible servers: on a paid endpoint a higher
         # effort bills more reasoning tokens, so a cloned repo may not raise it.
         "reasoning_effort",
+        # User-defined instant voice macros: a cloned repo must not define them.
+        "macros",
     }
 )
 
@@ -287,6 +289,7 @@ class Config:
 
     key_envs: dict[str, list[str]] = field(default_factory=lambda: {k: list(v) for k, v in DEFAULT_KEY_ENVS.items()})
     base_urls: dict[str, str] = field(default_factory=lambda: dict(DEFAULT_BASE_URLS))
+    macros: dict[str, str] = field(default_factory=dict)
 
     # Set by load_config only (INTERNAL_FIELDS): never from a config file or
     # the environment. `named`: the settings the user chose (a config file,
@@ -422,6 +425,12 @@ def _apply(cfg: Config, data: dict[str, Any]) -> set[str]:
                 cfg.base_urls.update(value)
         elif key == "ollama":
             cfg.ollama.update(_checked_ollama(value))
+        elif key == "macros":
+            if not isinstance(value, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in value.items()):
+                raise ValueError("config 'macros' must be a table of strings")
+            if len(value) > 64:
+                raise ValueError("config 'macros' may define at most 64 entries")
+            cfg.macros.update(value)
         elif key in names:
             setattr(cfg, key, _checked(key, getattr(cfg, key), value))
     return applied

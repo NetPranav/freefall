@@ -28,6 +28,8 @@ struct SettingsView: View {
     @ViewState var noteText = ""
     /// The app whose notes Remove is about to delete (asks first).
     @ViewState var removeNotesApp: String?
+    @ViewState var macroPhrase = ""
+    @ViewState var macroAction = ""
 
     var body: some View {
         NavigationSplitView {
@@ -362,6 +364,39 @@ struct SettingsView: View {
                     .font(T.callout).foregroundStyle(P.ink2)
                 if state.companion.talk != .defaultTalk {
                     Button("Restore ⌃Space") { state.companion.talk = .defaultTalk }.buttonStyle(LinkButton())
+                }
+            }
+            Section(header: FormHeader("Voice macros")) {
+                Text("Custom instant phrases (~1 ms, no model call). Supported: press, open, type, wait, scroll, or run <routine>.")
+                    .font(T.callout).foregroundStyle(P.ink2)
+                ForEach(state.savedMacros) { m in
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(m.phrase).font(T.body).foregroundStyle(P.ink)
+                            Text(m.action).font(T.mono).foregroundStyle(P.ink2).lineLimit(1)
+                        }
+                        Spacer()
+                        Button("Remove", role: .destructive) { state.deleteMacro(phrase: m.phrase) }
+                    }
+                }
+                TextField("Phrase (e.g. open github)", text: $macroPhrase)
+                TextField("Command (e.g. open \"https://github.com\" or press cmd+t)", text: $macroAction)
+                HStack {
+                    Button("Add macro") {
+                        state.saveMacro(phrase: macroPhrase, action: macroAction)
+                        if state.macroError == nil {
+                            macroPhrase = ""
+                            macroAction = ""
+                        }
+                    }
+                    .disabled(macroPhrase.trimmingCharacters(in: .whitespaces).isEmpty
+                              || macroAction.trimmingCharacters(in: .whitespaces).isEmpty)
+                    if !state.savedMacros.isEmpty {
+                        Button("Clear all", role: .destructive) { state.clearMacros() }
+                    }
+                }
+                if let err = state.macroError {
+                    Text(err).font(T.callout).foregroundStyle(.red)
                 }
             }
         }

@@ -22,7 +22,7 @@ macOS application name: **Hey** (`Hey.app`)
   - Add `freefall_elements` (structured AX `#N` element table), `freefall_draw` (Guide overlays), `freefall_inspect` (cropped zoomed region), `freefall_notes`, and `freefall_routines`.
   - Support Private-mode app binding (`freefall_set_target`) and remote brain connections over MCP.
 
-- [ ] **3. User-Defined Instant Commands & Voice Macros (`src/freefall/instant.py`)**
+- [x] **3. User-Defined Instant Commands & Voice Macros (`src/freefall/instant.py`)**
   - Add a `[macros]` / `[instant]` table in `config.toml` and a Settings UI editor so users can map custom phrases in any language to key combos, URLs, app launches, or saved routines (~1 ms, no LLM call).
 
 - [ ] **4. On-Device Wake Word (Hands-Free Without Live-Mode Cloud Costs)**

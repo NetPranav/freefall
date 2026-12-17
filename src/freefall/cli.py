@@ -1422,6 +1422,23 @@ def build_parser() -> argparse.ArgumentParser:
     rclear = rsub.add_parser("clear", help="remove all saved routines")
     rclear.add_argument("--json", action="store_true", default=argparse.SUPPRESS, help="output JSON")
     rt.set_defaults(func=cmd_routines)
+
+    mc = sub.add_parser("macros", help="user-defined instant commands and voice macros")
+    mc.add_argument("--config", help="TOML config path")
+    mc.add_argument("--json", action="store_true", help="output JSON")
+    msub = mc.add_subparsers(dest="macros_cmd")
+    ml = msub.add_parser("list", help="list saved macros (the default)")
+    ml.add_argument("--json", action="store_true", default=argparse.SUPPRESS, help="output JSON")
+    madd = msub.add_parser("add", help='add a macro: freefall macros add "open github" "open \\"https://github.com\\""')
+    madd.add_argument("phrase")
+    madd.add_argument("action")
+    madd.add_argument("--json", action="store_true", default=argparse.SUPPRESS, help="output JSON")
+    mrem = msub.add_parser("remove", help="remove a saved macro")
+    mrem.add_argument("phrase")
+    mrem.add_argument("--json", action="store_true", default=argparse.SUPPRESS, help="output JSON")
+    mclear = msub.add_parser("clear", help="remove all saved macros")
+    mclear.add_argument("--json", action="store_true", default=argparse.SUPPRESS, help="output JSON")
+    mc.set_defaults(func=cmd_macros)
     return p
 
 
@@ -1588,6 +1605,63 @@ def cmd_routines(args) -> int:
                     print(f"- {row['name']} ({plan['target']}, {len(plan['steps'])} step(s)){p_info}")
                 print(f"(up to {MAX_ROUTINES} routines; stored in {store.path})")
     except (RoutineStoreError, json.JSONDecodeError) as exc:
+        if as_json:
+            print(json.dumps({"ok": False, "error": str(exc)}, ensure_ascii=True))
+            return 1
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    return 0
+
+
+def cmd_macros(args) -> int:
+    from .macros import MAX_MACROS, MacroError, MacrosStore
+
+    try:
+        cfg = _config_from_args(args)
+    except ConfigError as exc:
+        if not getattr(args, "json", False):
+            raise
+        print(json.dumps({"ok": False, "error": str(exc), "macros": {}}))
+        return 2
+    store = MacrosStore.in_data_dir(cfg.data_dir)
+    as_json = bool(getattr(args, "json", False))
+    try:
+        match args.macros_cmd or "list":
+            case "add":
+                phrase, action = store.add(args.phrase, args.action)
+                if as_json:
+                    print(json.dumps({"ok": True, "phrase": phrase, "action": action, "macros": store.all()}, ensure_ascii=True))
+                else:
+                    print(f"saved macro {phrase!r} -> {action!r}")
+            case "remove":
+                removed = store.remove(args.phrase)
+                if removed is None:
+                    if as_json:
+                        print(json.dumps({"ok": False, "error": "macro not found", "macros": store.all()}))
+                        return 1
+                    print(f"macro not found: {args.phrase}")
+                    return 1
+                if as_json:
+                    print(json.dumps({"ok": True, "removed": removed, "macros": store.all()}, ensure_ascii=True))
+                else:
+                    print(f"removed macro {removed!r}")
+            case "clear":
+                store.clear()
+                if as_json:
+                    print(json.dumps({"ok": True, "macros": {}}, ensure_ascii=True))
+                else:
+                    print("removed all saved macros")
+            case _:
+                rows = store.all()
+                if as_json:
+                    print(json.dumps({"ok": True, "macros": rows}, ensure_ascii=True))
+                    return 0
+                if not rows:
+                    print("no saved macros yet")
+                for phrase, action in rows.items():
+                    print(f"- {phrase!r} -> {action}")
+                print(f"(up to {MAX_MACROS} macros; stored in {store.path})")
+    except MacroError as exc:
         if as_json:
             print(json.dumps({"ok": False, "error": str(exc)}, ensure_ascii=True))
             return 1

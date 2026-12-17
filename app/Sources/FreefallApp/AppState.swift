@@ -345,11 +345,14 @@ final class AppState: ObservableObject {
     @Published var pendingRoutine: RoutinePlan? = nil
     @Published var routineNameDraft: String = ""
     @Published var routineError: String? = nil
+    @Published var savedMacros: [VoiceMacro] = []
+    @Published var macroError: String? = nil
 
     enum DemoState: Equatable { case idle, running, done(planned: Int, said: String), failed(String) }
 
     let defaults: UserDefaults
     let routineStore = RoutineStore()
+    let macroStore = MacroStore()
     let overlay = OverlayController()
     let brain = BrainProcess()
     /// Keychain read for the brain we start; `--self-test` reads nothing.
@@ -440,6 +443,7 @@ final class AppState: ObservableObject {
         pointerTolerance = PointerTolerance(rawValue: d.string(forKey: "pointerTolerance") ?? "") ?? .standard
         tasks = HistoryStore.load()
         savedRoutines = routineStore.load()
+        savedMacros = macroStore.load()
         // Before the set existed a plain flag was stored. An old `true`
         // counts as accepted for the current recipients (Live off): turning
         // Live on, or a new company, asks again.
@@ -1269,6 +1273,36 @@ final class AppState: ObservableObject {
             sendRoutines()
         } catch {
             routineError = "Could not clear routines."
+        }
+    }
+
+    // MARK: - Voice macros
+
+    func saveMacro(phrase: String, action: String) {
+        do {
+            savedMacros = try macroStore.save(phrase: phrase, action: action)
+            macroError = nil
+        } catch {
+            macroError = "Could not save macro (check phrase/command or 64-macro limit)."
+        }
+    }
+
+    func deleteMacro(phrase: String) {
+        do {
+            savedMacros = try macroStore.remove(phrase: phrase)
+            macroError = nil
+        } catch {
+            macroError = "Could not remove macro."
+        }
+    }
+
+    func clearMacros() {
+        do {
+            try macroStore.clear()
+            savedMacros = []
+            macroError = nil
+        } catch {
+            macroError = "Could not clear macros."
         }
     }
 

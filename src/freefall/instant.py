@@ -174,6 +174,7 @@ class Intent:
     count: int = 1
     scale: float = 1.0  # repeat: 1 = again, 0.5 = a little more
     pages: float = 0.0  # scroll: signed pages (down > 0); plan() turns it into pixels of the frame
+    lines: tuple[str, ...] = ()  # user-defined voice macro command lines
 
 
 def _quoted(s: str) -> str | None:
@@ -192,6 +193,7 @@ def match(
     now: float | None = None,
     platform: str | None = None,
     app: str | None = None,
+    macros: dict[str, str] | None = None,
 ) -> Intent | None:
     """The instant command `text` asks for, or None (send it to the model).
 
@@ -204,6 +206,21 @@ def match(
     """
     if not isinstance(text, str) or "\n" in text.strip() or len(text) > MAX_TYPE_CHARS + 16:
         return None
+    if macros:
+        from .macros import MacroError, normalize_phrase, parse_macro_lines
+
+        norm = normalize_phrase(text)
+        exact_low = " ".join(unicodedata.normalize("NFC", text).split()).casefold()
+        action = macros.get(norm) or macros.get(exact_low)
+        if action:
+            try:
+                parsed_lines = parse_macro_lines(action)
+            except MacroError:
+                parsed_lines = []
+            if len(parsed_lines) == 1 and parsed_lines[0].lower().startswith("run "):
+                return Intent("macro_routine", text=parsed_lines[0])
+            if parsed_lines:
+                return Intent("macro", lines=tuple(parsed_lines))
     # Do this before stripping sentence punctuation: a final dot or ! may
     # belong to the address. Keep multi-part requests on the planner path.
     request = _POLITE.sub("", text.strip())
@@ -384,6 +401,8 @@ def plan(intent: Intent, width: int, height: int, pointer: tuple[int, int] | Non
         pointer = None
     x, y = pointer if pointer is not None else (width // 2, height // 2)
     k = intent.kind
+    if k == "macro":
+        return list(intent.lines)
     if k == "scroll":
         dy = intent.dy
         if intent.pages:

@@ -1008,13 +1008,30 @@ class Session:
         if routine is None and key is None and provider is None:
             # Browser shortcuts need the app input goes to: the target, else
             # the app the client reports in front (None when it does not say).
+            from ..macros import MacrosStore, merge_macros
+
             front = self.state.get("frontmost_app")
             app = self.target_app or (front if isinstance(front, str) else None)
+            merged_macros = merge_macros(self.cfg.macros, MacrosStore.in_data_dir(self.cfg.data_dir).all())
             intent = instant.match(
-                text, last_scroll=self.last_scroll, now=self.clock.now(), platform=self.platform, app=app
+                text,
+                last_scroll=self.last_scroll,
+                now=self.clock.now(),
+                platform=self.platform,
+                app=app,
+                macros=merged_macros,
             )
             if intent is not None:
-                return self.start_instant(text, intent, mode, decider, user=user)
+                if intent.kind == "macro_routine":
+                    matched = routines.match_with_params(self.routines, intent.text)
+                    if matched:
+                        routine, routine_params = matched
+                        if not self.private_capture or routine.target != self.target_app or (mode or self.mode) == "guide":
+                            raise ValueError("share the routine's target app in an acting mode or dry-run")
+                    else:
+                        raise ValueError("unknown routine")
+                else:
+                    return self.start_instant(text, intent, mode, decider, user=user)
         self.require_key(provider or self.cfg.provider)
         # A scripted planner (fake:demo and friends) replays fixed clicks and
         # keys without looking at the screen: never let them reach a real app.
