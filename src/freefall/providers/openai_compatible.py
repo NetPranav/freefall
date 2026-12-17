@@ -129,14 +129,15 @@ def is_ollama(vendor: str, base_url: str) -> bool:
 
 
 def create(model: str, config, vendor: str = "openai-compatible") -> OpenAICompatibleProvider:
-    key_vendor = vendor if vendor in config.key_envs else "openai-compatible"
-    base_url = config.base_url(vendor)
-    think_off = is_ollama(vendor, base_url) and not config.ollama_think(model)
+    vendor_key = "nvidia" if vendor == "nim" else vendor
+    key_vendor = vendor_key if vendor_key in config.key_envs else "openai-compatible"
+    base_url = config.base_url(vendor_key)
+    think_off = is_ollama(vendor_key, base_url) and not config.ollama_think(model)
     return OpenAICompatibleProvider(
         model,
         config.api_key(key_vendor),
         base_url,
-        vendor=vendor,
+        vendor=vendor_key,
         think_off=think_off,
         reasoning_effort=config.reasoning_effort,
     )
