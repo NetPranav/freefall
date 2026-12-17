@@ -8,6 +8,9 @@ import sys
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Literal
+from urllib.parse import urlparse
+
+import httpx
 
 from mcp.server.fastmcp import FastMCP
 from mcp.server.fastmcp.server import Settings
@@ -53,9 +56,29 @@ class Decision(BaseModel):
     levels: int | None = Field(None, ge=2, le=10)
 
 
+def _validate_remote_url(url: str) -> str:
+    parsed = urlparse(url)
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        raise ValueError(f"invalid remote brain URL: {url!r}")
+    is_loopback = parsed.hostname in ("127.0.0.1", "::1", "localhost")
+    if parsed.scheme != "https" and not is_loopback and os.environ.get("FREEFALL_ALLOW_CLEARTEXT_REMOTE") != "1":
+        raise ValueError("remote brain URL must use https:// (or set FREEFALL_ALLOW_CLEARTEXT_REMOTE=1)")
+    return url
+
+
 class Bridge:
-    def __init__(self):
+    def __init__(
+        self,
+        remote_url: str | None = None,
+        remote_token: str | None = None,
+        *,
+        http_client: httpx.AsyncClient | None = None,
+    ):
         self.local = None
+        url = remote_url or os.environ.get("FREEFALL_BRAIN_RPC_URL")
+        self.remote_url = _validate_remote_url(url) if url else None
+        self.remote_token = remote_token or os.environ.get("FREEFALL_BRAIN_RPC_TOKEN")
+        self._http_client = http_client
 
     async def close(self):
         if self.local:
@@ -77,7 +100,23 @@ class Bridge:
             return None
         return reader, writer, token
 
+    async def _call_remote(self, op: str, **args):
+        headers = {"Authorization": f"Bearer {self.remote_token}"} if self.remote_token else {}
+        payload = {"op": op, "args": args}
+        if self._http_client is not None:
+            resp = await self._http_client.post(self.remote_url, json=payload, headers=headers)
+        else:
+            async with httpx.AsyncClient(follow_redirects=False, timeout=30.0) as client:
+                resp = await client.post(self.remote_url, json=payload, headers=headers)
+        resp.raise_for_status()
+        body = resp.json()
+        if "error" in body:
+            raise ValueError(body["error"])
+        return body.get("value")
+
     async def call(self, op, **args):
+        if self.remote_url is not None:
+            return await self._call_remote(op, **args)
         path = socket_path(int(os.getenv("FREEFALL_PORT", "8765")))
         conn = None
         if sys.platform == "win32":
@@ -192,19 +231,90 @@ def build(bridge=None, host="127.0.0.1", port=8766, *, http=False):
         """Select a supported input mode while idle. Only the app can grant drive consent."""
         return await bridge.call("set_mode", mode=mode)
 
+    @m.tool()
+    async def freefall_elements() -> dict:
+        """Return the target app's structured accessibility element table (#N ids and summary)."""
+        return await bridge.call("elements")
+
+    @m.tool()
+    async def freefall_inspect(x: int, y: int, width: int, height: int):
+        """Crop and return a zoomed-in JPEG region of the current screen frame."""
+        data = await bridge.call("inspect", x=x, y=y, width=width, height=height)
+        jpeg = data.pop("jpeg")
+        return [
+            TextContent(type="text", text=json.dumps(data)),
+            ImageContent(type="image", data=jpeg, mimeType="image/jpeg"),
+        ]
+
+    @m.tool()
+    async def freefall_draw(lines: list[str]) -> list[str]:
+        """Draw non-acting Guide overlays (point, circle, arrow, highlight, label, card, clear)."""
+        return await bridge.call("draw", lines=lines)
+
+    @m.tool()
+    async def freefall_notes(
+        action: Literal["list", "add", "remove", "clear"] = "list",
+        app: str | None = None,
+        text: str | None = None,
+    ) -> dict:
+        """List, add, remove, or clear per-app notes."""
+        match action:
+            case "list":
+                return await bridge.call("notes_list")
+            case "add":
+                if not app or not text:
+                    raise ValueError("app and text are required for notes add")
+                return await bridge.call("notes_add", app=app, text=text)
+            case "remove":
+                if not app:
+                    raise ValueError("app is required for notes remove")
+                return await bridge.call("notes_remove", app=app)
+            case "clear":
+                return await bridge.call("notes_clear")
+
+    @m.tool()
+    async def freefall_routines(
+        action: Literal["list", "save", "remove", "run"] = "list",
+        name: str | None = None,
+        plan: dict | None = None,
+        args: str | None = None,
+        mode: Mode | None = None,
+    ) -> dict:
+        """List, save, remove, or run saved deterministic routines (with optional args)."""
+        match action:
+            case "list":
+                return await bridge.call("routines_list")
+            case "save":
+                if not name or not plan:
+                    raise ValueError("name and plan are required for routines save")
+                return await bridge.call("routines_save", name=name, plan=plan)
+            case "remove":
+                if not name:
+                    raise ValueError("name is required for routines remove")
+                return await bridge.call("routines_remove", name=name)
+            case "run":
+                if not name:
+                    raise ValueError("name is required for routines run")
+                return await bridge.call("routines_run", name=name, args=args, mode=mode)
+
+    @m.tool()
+    async def freefall_set_target(app: str | None = None) -> dict:
+        """Bind Private-mode target app (or pass None to clear, unless client-enforced)."""
+        return await bridge.call("set_target", app=app)
+
     return m
 
 
-def run(http):
+def run(http, remote=None):
     if not http:
-        return build().run()
+        return build(Bridge(remote_url=remote)).run()
     host, port = http.rsplit(":", 1)
     if host != "127.0.0.1":
         raise ValueError("MCP HTTP requires 127.0.0.1")
 
     async def serve_http():
         # A shared local brain must survive individual stateless HTTP requests.
-        bridge = Bridge()
+        bridge = Bridge(remote_url=remote)
         try:
             await build(bridge, host, int(port), http=True).run_streamable_http_async()
         finally:

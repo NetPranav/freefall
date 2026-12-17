@@ -1556,7 +1556,7 @@ class Session:
     async def call(self, op, **args):
         if self.local and op == "run_task":
             self.validate_mode(args.get("mode") or self.mode)
-        if self.local and op in ("observe", "run_task", "act", "decide") and not self.capture:
+        if self.local and op in ("observe", "run_task", "act", "decide", "inspect") and not self.capture:
             from ..capture.backends import make_backend
             from ..capture.capturer import Capturer
             from ..capture.displays import pick_display
@@ -1574,7 +1574,7 @@ class Session:
             ).start()
         if self.local and op in ("act", "decide") and not await self.ring.wait_first():
             raise ValueError("no screen frame")
-        if op in ("act", "observe", "decide") and self.frames_held is not None:
+        if op in ("act", "observe", "decide", "inspect") and self.frames_held is not None:
             # MCP: the newest frame may be stale, so nothing is shown, judged or acted on.
             raise ValueError(self.held_message())
         match op:
@@ -1688,5 +1688,113 @@ class Session:
                     self.routines[k] = Routine.read(entry["plan"])
                 suffix = f" {args['args']}" if args.get("args") else ""
                 return await self.start(f"run {name}{suffix}", mode=args.get("mode"), user=True)
+            case "elements":
+                table = self.elements.latest
+                if table is None:
+                    return {
+                        "available": False,
+                        "target_app": self.target_app,
+                        "elements": [],
+                        "summary": "",
+                    }
+                return {
+                    "available": True,
+                    "target_app": self.target_app,
+                    "table": table.table,
+                    "frame_seq": table.frame_seq,
+                    "width": table.width,
+                    "height": table.height,
+                    "truncated": table.truncated,
+                    "elements": [{**v, "id": k} for k, v in sorted(table.elements.items())],
+                    "summary": "\n".join(table.lines()),
+                }
+            case "inspect":
+                import base64
+                from io import BytesIO
+                from PIL import Image
+
+                x, y, w, h = args.get("x"), args.get("y"), args.get("width"), args.get("height")
+                if not all(type(v) is int for v in (x, y, w, h)) or w <= 0 or h <= 0:
+                    raise ValueError("x, y, width, height must be integers with width > 0 and height > 0")
+                if self.ring.newest() is None and not await self.ring.wait_first():
+                    raise ValueError("no screen frame")
+                await self.fresh()
+                f = self.ring.newest()
+                x0 = max(0, min(f.width, x))
+                y0 = max(0, min(f.height, y))
+                x1 = max(0, min(f.width, x + w))
+                y1 = max(0, min(f.height, y + h))
+                if x1 <= x0 or y1 <= y0:
+                    raise ValueError("crop region outside frame or empty")
+                with Image.open(BytesIO(f.jpeg)) as img:
+                    cropped = img.crop((x0, y0, x1, y1))
+                    buf = BytesIO()
+                    cropped.save(buf, format="JPEG", quality=85)
+                return {
+                    "jpeg": base64.b64encode(buf.getvalue()).decode("ascii"),
+                    "seq": f.seq,
+                    "x": x0,
+                    "y": y0,
+                    "width": x1 - x0,
+                    "height": y1 - y0,
+                    "frame_width": f.width,
+                    "frame_height": f.height,
+                }
+            case "draw":
+                from ..commands import SHOW_VERBS, Command, parse_line
+
+                lines = args.get("lines")
+                if not isinstance(lines, list) or not lines or not all(isinstance(l, str) for l in lines):
+                    raise ValueError("lines must be a non-empty list of command strings")
+                f = self.ring.newest()
+                fw, fh = (f.width, f.height) if f is not None else (1280, 800)
+                table = self.elements.latest
+                for line in lines:
+                    parsed = parse_line(line, width=fw, height=fh, elements=table)
+                    if not isinstance(parsed, Command) or parsed.verb not in SHOW_VERBS:
+                        raise ValueError("draw only accepts non-acting overlay commands")
+                self.idle()
+                await self.fresh()
+                return await self.brain().raw(lines)
+            case "notes_list":
+                from ..app_notes import AppNotes
+
+                store = AppNotes.in_data_dir(self.cfg.data_dir)
+                return {"apps": store.all(), "enabled": bool(self.cfg.app_notes)}
+            case "notes_add":
+                from ..app_notes import AppNotes
+
+                store = AppNotes.in_data_dir(self.cfg.data_dir)
+                app_name, lines = store.add(args["app"], args["text"])
+                return {"app": app_name, "lines": lines}
+            case "notes_remove":
+                from ..app_notes import AppNotes
+
+                store = AppNotes.in_data_dir(self.cfg.data_dir)
+                removed = store.remove(args["app"])
+                return {"removed": removed}
+            case "notes_clear":
+                from ..app_notes import AppNotes
+
+                AppNotes.in_data_dir(self.cfg.data_dir).clear()
+                return {"cleared": True}
+            case "set_target":
+                self.idle()
+                app = args.get("app")
+                if self.private_capture and self.target_app and app != self.target_app:
+                    raise ValueError("cannot change or widen a client-enforced Private mode session from MCP")
+                if app is None:
+                    self.target_app = None
+                    self.capture_mode = "screen"
+                else:
+                    if not isinstance(app, str) or not app.strip() or len(app.strip()) > 256 or not app.isprintable():
+                        raise ValueError("invalid target app name")
+                    self.target_app = app.strip()
+                    self.capture_mode = "app"
+                return {
+                    "target_app": self.target_app,
+                    "capture_mode": self.capture_mode,
+                    "private_capture": self.private_capture,
+                }
             case _:
                 raise ValueError("unknown operation")

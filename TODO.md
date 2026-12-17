@@ -18,7 +18,7 @@ macOS application name: **Hey** (`Hey.app`)
   - Surface the existing AX-based routine recorder/replayer (`src/freefall/tasks/routines.py`, `src/freefall/server/routines.py`, `Protocol.swift` `RoutinePlan`) in `Hey.app` (save from completed tasks, edit/delete, bind to voice phrases or hotkeys).
   - Add CLI (`freefall routines list|run|delete`) and generalize beyond search-only fields with parameterized variables (e.g., `"run invoice for <client>"`).
 
-- [ ] **2. Supercharge MCP Server (`src/freefall/mcp/__init__.py`)**
+- [x] **2. Supercharge MCP Server (`src/freefall/mcp/__init__.py`)**
   - Add `freefall_elements` (structured AX `#N` element table), `freefall_draw` (Guide overlays), `freefall_inspect` (cropped zoomed region), `freefall_notes`, and `freefall_routines`.
   - Support Private-mode app binding (`freefall_set_target`) and remote brain connections over MCP.
 
