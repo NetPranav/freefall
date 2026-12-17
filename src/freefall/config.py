@@ -129,6 +129,8 @@ CWD_CONFIG_UNTRUSTED = frozenset(
         "daily_budget_usd",
         # Offline fallback: a cloned repo must not redirect failed calls elsewhere.
         "offline_fallback",
+        # macOS Vision OCR grounding: keep user preference.
+        "vision_ocr",
     }
 )
 
@@ -289,6 +291,7 @@ class Config:
     # every model; think = ["qwen3-vl:8b"] keeps it on for those models only.
     ollama: dict[str, Any] = field(default_factory=dict)
     offline_fallback: str = "ollama:qwen2.5vl:3b"
+    vision_ocr: bool = True
     # OpenAI-compatible servers (openai-compatible, lmstudio, vllm, and
     # ollama with thinking kept on): sent as `reasoning_effort` when set, e.g.
     # "none" to turn thinking off on a server that thinks by default. "" =

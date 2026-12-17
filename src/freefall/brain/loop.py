@@ -188,6 +188,7 @@ class BrainConfig:
     # refused here before the safety gate or the client sees it. A turn that
     # does not ask to inspect ends the run: the user acts next.
     guide: bool = False
+    vision_ocr: bool = False
     # The client's OS from session.create: macos, windows or linux. The
     # planner prompt names ctrl shortcuts instead of cmd off macOS.
     platform: str | None = None  # None: the brain's own OS (platforms.py)
@@ -473,6 +474,7 @@ class Brain:
         # None = no tables here, coordinates only.
         self.elements = elements
         self.table = None  # the table shown to the model this turn
+        self._ocr_cache: tuple[tuple[int, int, int, int], list] | None = None
         # Where the pointer and keyboard focus will be once the lines assessed
         # so far have run (safety gate targets, `_plan`), and where the
         # held mouse button went down.
@@ -1738,6 +1740,18 @@ class Brain:
         self._planned_held = set(self.gate.held)
         self._plan_app = await self.front_bundle()
         table = self.table
+        ocr_lines: list[str] | None = None
+        if self.cfg.vision_ocr and frame.width >= 64 and frame.height >= 64:
+            from ..ocr import extract_ocr_async, format_ocr_lines
+
+            cache_key = (frame.seq, frame.width, frame.height, len(frame.jpeg))
+            if self._ocr_cache and self._ocr_cache[0] == cache_key:
+                ocr_items = self._ocr_cache[1]
+            else:
+                ocr_items = await extract_ocr_async(frame.jpeg)
+                self._ocr_cache = (cache_key, ocr_items)
+            if ocr_items:
+                ocr_lines = format_ocr_lines(ocr_items, frame.width, frame.height, self.space)
         request_t = self.clock.now()
         obs_t = max(frame.t, frame.meta.get("verified_t", frame.t))
         # feedback clock: this request includes the frames that showed earlier effects
@@ -1778,11 +1792,12 @@ class Brain:
             elements_truncated=bool(table and table.truncated),
             guide=self.cfg.guide,
             app_notes=self.app_notes.for_app(self.notes_app()) if self.app_notes else None,
+            ocr_lines=ocr_lines,
         )
         context = build_context(**parts)
         # Private hints (the user's memory) and per-app notes reach the model but never the run log.
         logged = build_context(
-            **{**parts, "hints": [h for h in self.hints if h not in self.private_hints], "app_notes": None}
+            **{**parts, "hints": [h for h in self.hints if h not in self.private_hints], "app_notes": None, "ocr_lines": None}
         )
         self.feedback = []
         images = list(frames) + self.extra_images
@@ -1797,11 +1812,13 @@ class Brain:
             app_client=self.cfg.app_client,
             draw=self.cfg.draw,
             draw_visible=self.cfg.draw_visible,
+            ocr=bool(ocr_lines),
         )
         messages = [Message("system", prompt), Message("user", context)]
+        ocr_note = f", ocr={len(ocr_lines)}" if ocr_lines else ""
         self.print(
             f"turn {turn}: frame #{frame.seq} age {1000 * (request_t - obs_t):.0f} ms, "
-            f"{frame.width}x{frame.height}, {len(frame.jpeg) // 1024} KB -> {self.provider.name}"
+            f"{frame.width}x{frame.height}, {len(frame.jpeg) // 1024} KB{ocr_note} -> {self.provider.name}"
         )
         self._log(
             "turn",
