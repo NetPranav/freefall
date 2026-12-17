@@ -38,9 +38,16 @@ public struct SessionConfig {
     /// keeps working while Freefall acts inside another app; Esc twice still
     /// stops everything).
     public var interruptOnUserInput: Bool? = nil
+    /// Automatic split-screen workspace: snap user's active work app to the
+    /// left 50%, open requested apps/sites on the right 50% without stealing
+    /// focus, and route right-half actions through zero-interference paths.
+    public var splitScreenWorkspace = false
     /// Guide never acts, so the user's own clicks (following the pointer)
-    /// never stop it.
-    public var interruptsOnInput: Bool { interruptOnUserInput ?? (mode != .background && mode != .guide) }
+    /// never stop it. In split-screen workspace mode, typing on the left
+    /// half must not cancel Hey's right-half work (Esc twice still stops all).
+    public var interruptsOnInput: Bool {
+        interruptOnUserInput ?? (mode != .background && mode != .guide && !splitScreenWorkspace)
+    }
     /// How much pointer motion counts as a takeover (Settings > Safety).
     /// Applies in Drive and Dry-run; Background keeps Standard.
     public var pointerTolerance: PointerTolerance = .standard
@@ -206,6 +213,7 @@ public final class ClientSession {
         speakLive = config.speakLive
         self.overlay = overlay
         executor = Executor(mode: config.mode, targetApp: config.targetApp, clock: clock)
+        executor.splitScreenWorkspace = config.splitScreenWorkspace
         executor.restrictClicksToTarget = config.captureMode.restrictsClicks(targetApp: config.targetApp)
         simulation.targetApp = config.targetApp  // element commands check the target even in dry-run
         connection = BrainConnection(url: config.brainURL)

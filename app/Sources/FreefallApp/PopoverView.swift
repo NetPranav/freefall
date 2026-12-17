@@ -258,24 +258,24 @@ struct PopoverView: View {
     var mode: some View {
         VStack(alignment: .leading, spacing: 7) {
             liveToggle.padding(.bottom, 3)
-            Button {
-                state.ask("open companion browser")
-            } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: "rectangle.split.2x1")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(P.canopy)
-                    Text("Split-Screen Browser")
-                        .font(T.label).foregroundStyle(P.ink)
-                    Spacer()
-                    Text("Right half · 2nd cursor")
-                        .font(T.caption).foregroundStyle(P.ink3)
+            HStack(spacing: 8) {
+                Toggle(isOn: $state.splitScreenWorkspace) {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("Split-Screen Workspace").font(T.label).foregroundStyle(P.ink)
+                        Text("Left: your work · Right: Hey (no focus steal)")
+                            .font(T.caption).foregroundStyle(P.ink3).lineLimit(1)
+                    }
                 }
-                .padding(.vertical, 5).padding(.horizontal, 8)
-                .background(RoundedRectangle(cornerRadius: Theme.Radius.field).fill(P.surfaceSunken))
+                .toggleStyle(.switch).controlSize(.small)
+                Spacer(minLength: 4)
+                Button("Browser") {
+                    state.ask("open companion browser")
+                }
+                .buttonStyle(SecondaryButton())
+                .accessibilityLabel("Open split-screen companion browser on the right half")
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Open split-screen companion browser on the right half")
+            .padding(.vertical, 5).padding(.horizontal, 8)
+            .background(RoundedRectangle(cornerRadius: Theme.Radius.field).fill(P.surfaceSunken))
             ModeSegments(mode: $state.mode, driveAllowed: state.driveConsent)
             Text(BrainLaunch.provider(named: state.provider).scripted && state.mode != .guide
                  ? "The Demo model always runs as a dry run (or Guide): it plans and clicks nothing."

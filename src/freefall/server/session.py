@@ -1080,6 +1080,28 @@ class Session:
         # A task re-activated from the list or sent to a named provider is
         # always planned by the model.
         if routine is None and key is None and provider is None:
+            from ..browser_cdp import classify_companion_request
+
+            split_screen = bool(getattr(self.cfg, "split_screen_workspace", False)) and self.target_app is None
+            low_text = text.casefold()
+            check_open = self._companion_started or any(
+                k in low_text for k in ("companion", "split screen", "split-screen", "right half")
+            )
+            companion_open = await self.companion.is_open() if check_open else False
+            if split_screen:
+                comp_req = classify_companion_request(text, companion_open, split_screen=True)
+                if comp_req is not None:
+                    kind, payload = comp_req
+                    if kind == "do":
+                        self.require_key(provider or self.cfg.provider)
+                    t = self.tasks.add(text, activate=True)
+                    if user:
+                        self.user_tasks.add(t.id)
+                    self.stopped.discard(t.id)
+                    self.current = t.id
+                    self.job = asyncio.create_task(self.run_companion(t, kind, payload))
+                    return self.describe(t)
+
             # Browser shortcuts need the app input goes to: the target, else
             # the app the client reports in front (None when it does not say).
             from ..macros import MacrosStore, merge_macros
@@ -1111,25 +1133,19 @@ class Session:
                         raise ValueError("unknown routine")
                 else:
                     return self.start_instant(text, intent, mode, decider, user=user)
-            from ..browser_cdp import classify_companion_request
-
-            low_text = text.casefold()
-            check_open = self._companion_started or any(
-                k in low_text for k in ("companion", "split screen", "split-screen", "right half")
-            )
-            companion_open = await self.companion.is_open() if check_open else False
-            comp_req = classify_companion_request(text, companion_open)
-            if comp_req is not None:
-                kind, payload = comp_req
-                if kind == "do":
-                    self.require_key(provider or self.cfg.provider)
-                t = self.tasks.add(text, activate=True)
-                if user:
-                    self.user_tasks.add(t.id)
-                self.stopped.discard(t.id)
-                self.current = t.id
-                self.job = asyncio.create_task(self.run_companion(t, kind, payload))
-                return self.describe(t)
+            if not split_screen:
+                comp_req = classify_companion_request(text, companion_open)
+                if comp_req is not None:
+                    kind, payload = comp_req
+                    if kind == "do":
+                        self.require_key(provider or self.cfg.provider)
+                    t = self.tasks.add(text, activate=True)
+                    if user:
+                        self.user_tasks.add(t.id)
+                    self.stopped.discard(t.id)
+                    self.current = t.id
+                    self.job = asyncio.create_task(self.run_companion(t, kind, payload))
+                    return self.describe(t)
         self.require_key(provider or self.cfg.provider)
         if not routine:
             self.budget.check(provider or self.cfg.provider)
@@ -1472,8 +1488,13 @@ class Session:
             await self.publish_tasks()
             await self.label("Thinking")
             if kind == "open":
+                if getattr(self.cfg, "split_screen_workspace", False):
+                    await self.label("Split-screen")
+                    await asyncio.sleep(0.12)
                 info = await self.companion.ensure_open(payload or None)
                 self._companion_started = True
+                if getattr(self.cfg, "split_screen_workspace", False):
+                    await self.label("Split-screen ready")
                 msg = f"Split-screen browser ready ({info.get('title') or info.get('url') or 'Brave'})."
                 self.tasks.note(msg, t.id)
                 self.remember(t, msg)
@@ -1486,6 +1507,9 @@ class Session:
                 await self.emit("say", text=msg)
             else:
                 self._companion_started = True
+                if getattr(self.cfg, "split_screen_workspace", False):
+                    await self.label("Split-screen")
+                    await asyncio.sleep(0.12)
                 await self.label("Working")
 
                 async def on_say(msg: str) -> None:

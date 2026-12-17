@@ -131,8 +131,9 @@ CWD_CONFIG_UNTRUSTED = frozenset(
         "offline_fallback",
         # macOS Vision OCR grounding: keep user preference.
         "vision_ocr",
-        # Companion browser CDP port: keep user preference.
+        # Companion browser CDP port & automatic split-screen workspace: keep user preference.
         "companion_cdp_port",
+        "split_screen_workspace",
     }
 )
 
@@ -295,6 +296,7 @@ class Config:
     offline_fallback: str = "ollama:qwen2.5vl:3b"
     vision_ocr: bool = True
     companion_cdp_port: int = 9222
+    split_screen_workspace: bool = False
     # OpenAI-compatible servers (openai-compatible, lmstudio, vllm, and
     # ollama with thinking kept on): sent as `reasoning_effort` when set, e.g.
     # "none" to turn thinking off on a server that thinks by default. "" =

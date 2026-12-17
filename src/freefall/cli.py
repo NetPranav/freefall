@@ -50,6 +50,7 @@ def _config_from_args(args) -> Config:
         "daily_budget_usd": getattr(args, "daily_budget", None),
         "offline_fallback": getattr(args, "offline_fallback", None),
         "vision_ocr": getattr(args, "vision_ocr", None),
+        "split_screen_workspace": getattr(args, "split_screen_workspace", None),
         "runs_dir": getattr(args, "runs_dir", None),
         "pointer": getattr(args, "pointer", None),
     }
@@ -1332,6 +1333,20 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="disable macOS Vision OCR text grounding",
     )
+    r.add_argument(
+        "--split-screen",
+        dest="split_screen_workspace",
+        action="store_true",
+        default=None,
+        help="enable automatic split-screen workspace (websites in right-half Brave CDP, apps tiled right)",
+    )
+    r.add_argument(
+        "--no-split-screen",
+        dest="split_screen_workspace",
+        action="store_false",
+        default=None,
+        help="disable automatic split-screen workspace",
+    )
     mode = r.add_mutually_exclusive_group()
     mode.add_argument("--dry-run", action="store_true", default=True, help="print commands, inject nothing (default)")
     mode.add_argument("--live", action="store_true", help="inject real input")
@@ -1419,6 +1434,20 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_false",
         default=None,
         help="disable macOS Vision OCR text grounding",
+    )
+    serve.add_argument(
+        "--split-screen",
+        dest="split_screen_workspace",
+        action="store_true",
+        default=None,
+        help="enable automatic split-screen workspace (websites in right-half Brave CDP, apps tiled right)",
+    )
+    serve.add_argument(
+        "--no-split-screen",
+        dest="split_screen_workspace",
+        action="store_false",
+        default=None,
+        help="disable automatic split-screen workspace",
     )
     serve.add_argument("--runs-dir", help="write a JSONL timing log per app session here (local only)")
     serve.add_argument("--pointer", help="pointer lane for `point` lines: dexter or dexter:ws://host:port/ws")

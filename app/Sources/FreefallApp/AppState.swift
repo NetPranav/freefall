@@ -170,6 +170,15 @@ final class AppState: ObservableObject {
     }
     @Published var showBuddy: Bool { didSet { defaults.set(showBuddy, forKey: "showBuddy"); overlay.model.visible = showBuddy } }
     @Published var followCursor: Bool { didSet { defaults.set(followCursor, forKey: "followCursor"); overlay.model.followPointer = followCursor } }
+    @Published var splitScreenWorkspace: Bool {
+        didSet {
+            defaults.set(splitScreenWorkspace, forKey: "splitScreenWorkspace")
+            if splitScreenWorkspace != oldValue {
+                brainSettingsChanged()
+                captureChanged(true)
+            }
+        }
+    }
     @Published var speed: Double { didSet { defaults.set(speed, forKey: "speed") } }
     @Published var letModelSeeFreefall: Bool { didSet { defaults.set(letModelSeeFreefall, forKey: "seeFreefall") } }
     /// Drawings (Settings > General): the model may draw on screen, sees its
@@ -408,6 +417,8 @@ final class AppState: ObservableObject {
     private var audioWatch = MicrophoneAudioWatch()
     private let audioWatchLock = NSLock()
     private var stopAudioWatch: (() -> Void)?
+    private var splitWorkAppPID: pid_t?
+    private let tileQueue = DispatchQueue(label: "freefall.windowtiler")
     private var audioGeneration = 0
     private var audioWarningShowing = false
     static let noAudioWarning = "No microphone audio"
@@ -447,6 +458,7 @@ final class AppState: ObservableObject {
         countdown = min(10, max(1, storedCountdown))
         showBuddy = d.object(forKey: "showBuddy") as? Bool ?? true
         followCursor = d.object(forKey: "followCursor") as? Bool ?? true
+        splitScreenWorkspace = d.object(forKey: "splitScreenWorkspace") as? Bool ?? true
         speed = d.object(forKey: "speed") as? Double ?? 0.5
         letModelSeeFreefall = d.bool(forKey: "seeFreefall")
         drawingOn = d.object(forKey: "drawingOn") as? Bool ?? true
@@ -516,7 +528,9 @@ final class AppState: ObservableObject {
             model: speechModel,
             wakeWord: wakeWordEnabled ? wakeWord : "",
             wakeWindowS: wakeWindowSeconds
-        ).serveArguments + BrainLaunch.Budget(sessionUSD: sessionBudgetUSD, dailyUSD: dailyBudgetUSD).serveArguments
+        ).serveArguments
+            + BrainLaunch.Budget(sessionUSD: sessionBudgetUSD, dailyUSD: dailyBudgetUSD).serveArguments
+            + [splitScreenWorkspace ? "--split-screen" : "--no-split-screen"]
     }
 
     /// What the connected brain says about its speech-to-text
@@ -800,6 +814,7 @@ final class AppState: ObservableObject {
         }
         cfg.mode = effectiveMode
         cfg.driveConsent = driveConsent
+        cfg.splitScreenWorkspace = splitScreenWorkspace
         cfg.captureMode = captureMode
         cfg.targetApp = captureMode == .app ? sharedApp : nil  // Private mode: input and capture stay in that app
         cfg.confirmations = confirmRisky
@@ -887,6 +902,23 @@ final class AppState: ObservableObject {
         s.events.label = { [weak self] l in
             guard let self else { return }
             self.label = BuddyState(label: l.label)
+            if l.label == "Split-screen", self.splitScreenWorkspace {
+                self.tileQueue.async { [weak self] in
+                    let pid = WindowTiler.tileFrontmostWorkAppLeft(
+                        excludingBundleIDs: ["ai.freefall.app", "com.brave.Browser", "com.google.Chrome"]
+                    )
+                    DispatchQueue.main.async { self?.splitWorkAppPID = pid }
+                }
+            } else if l.label == "Split-screen ready" || l.label == "Working" || l.label == "Listening",
+                      let pid = self.splitWorkAppPID {
+                self.splitWorkAppPID = nil
+                self.tileQueue.async {
+                    WindowTiler.restoreFocus(pid: pid)
+                }
+                self.tileQueue.asyncAfter(deadline: .now() + 0.35) {
+                    WindowTiler.restoreFocus(pid: pid)
+                }
+            }
             if l.label == "Waiting for you", self.wakeListening, !self.listening, !self.live {
                 NSSound(named: "Tink")?.play()
             }

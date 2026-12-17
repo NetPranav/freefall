@@ -77,6 +77,29 @@ public final class Executor {
     var lastFocused: AXNode?
     /// Only the next command can use a verified background Cmd+A.
     private(set) var selectedAll: SelectedAll?
+    /// Automatic split-screen workspace: opens apps/folders on the right 50%
+    /// while tiling the user's active app to the left 50% without focus theft,
+    /// and routes right-half Drive actions via Background AX/PID events.
+    public var splitScreenWorkspace = false
+    /// The PID of the most recently opened right-half companion app.
+    public private(set) var rightWorkspacePID: pid_t?
+    /// Snap `workApp` left, tile `openedPID` right (raising without activating),
+    /// and restore keyboard focus to `workApp`. Replaceable in tests.
+    public var tileSplitOpen: (_ openedPID: pid_t, _ workApp: NSRunningApplication?) -> Void = { openedPID, workApp in
+        if let workApp, workApp.processIdentifier != openedPID {
+            _ = WindowTiler.tile(pid: workApp.processIdentifier, side: .left, waitSeconds: 0, raise: false)
+        }
+        _ = WindowTiler.tile(pid: openedPID, side: .right, waitSeconds: 2.5, raise: true)
+        if let workApp, !workApp.isTerminated {
+            let workPID = workApp.processIdentifier
+            WindowTiler.restoreFocus(pid: workPID)
+            DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + 0.3) {
+                WindowTiler.restoreFocus(pid: workPID)
+            }
+        }
+    }
+    /// True when a global Quartz point lies on the right 50% of its screen. Replaceable in tests.
+    public var isRightHalfPoint: (CGPoint) -> Bool = { WindowTiler.isInRightHalf($0) }
     /// Drive mode with a target app refuses clicks that would land on another
     /// app's window. Sessions set this from the capture mode: on in Private
     /// mode, off when the whole screen is shared (the agent may act on any window).
@@ -295,6 +318,18 @@ public final class Executor {
             return ExecOutcome(ok: true, via: cmd.isMutating || cursor != nil ? "dry-run" : "noop", postedAt: clock.now(),
                                planned: planned, cursor: cursor)
         case .drive:
+            if splitScreenWorkspace, targetApp == nil {
+                let pointOnRight = cursor.map { isRightHalfPoint($0) } ?? false
+                let rightAlivePID: pid_t? = rightWorkspacePID.flatMap { pid in
+                    NSRunningApplication(processIdentifier: pid)?.isTerminated == false ? pid : nil
+                }
+                let keyForRightWorkspace = (cursor == nil) && (rightAlivePID != nil) && (frontmostPID() != rightAlivePID)
+                    && planned.contains(where: { Self.isKey($0) })
+                if pointOnRight || keyForRightWorkspace {
+                    if keyForRightWorkspace { lastPID = rightAlivePID }
+                    return background(cmd, planned: planned, planHeld: planHeld, cursor: cursor, selection: selection)
+                }
+            }
             // A release without a point (`release_mouse`) always goes through.
             if targetApp != nil, restrictClicksToTarget, planned.contains(where: { $0.kind == .mouseDown || $0.kind == .scroll || ($0.kind == .mouseUp && $0.x != nil) }) {
                 // HID events land on the frontmost window under the point:
@@ -818,7 +853,54 @@ public final class Executor {
             return ExecOutcome(ok: true, via: "dry-run", postedAt: clock.now(), observed: ["open": kind])
         }
         let t = clock.now()
-        if let err = performOpen(target, mode == .drive) { return fail(err) }
+        let shouldSplitTile: Bool
+        switch target {
+        case .app, .folder:
+            shouldSplitTile = splitScreenWorkspace && targetApp == nil
+        case .link:
+            shouldSplitTile = false
+        }
+        var workApp: NSRunningApplication?
+        if shouldSplitTile {
+            let front = NSWorkspace.shared.frontmostApplication
+            if let front, front.processIdentifier != ownPID, front.activationPolicy == .regular {
+                if case .app(let path) = target,
+                   front.bundleURL?.standardizedFileURL == URL(fileURLWithPath: path).standardizedFileURL {
+                    workApp = nil
+                } else {
+                    workApp = front
+                }
+            }
+            if let workApp {
+                _ = WindowTiler.tile(pid: workApp.processIdentifier, side: .left, waitSeconds: 0, raise: false)
+            }
+        }
+        let shouldActivate = shouldSplitTile ? false : (mode == .drive)
+        if let err = performOpen(target, shouldActivate) { return fail(err) }
+        if shouldSplitTile {
+            let resolveOpenedPID: () -> pid_t? = {
+                switch target {
+                case .app(let path): return self.runningPID(path)
+                case .folder: return self.runningPID("/System/Library/CoreServices/Finder.app")
+                case .link: return nil
+                }
+            }
+            var openedPID = resolveOpenedPID()
+            if openedPID == nil {
+                for _ in 0..<15 {
+                    usleep(100_000)
+                    if let pid = resolveOpenedPID() {
+                        openedPID = pid
+                        break
+                    }
+                }
+            }
+            if let openedPID {
+                tileSplitOpen(openedPID, workApp)
+                rightWorkspacePID = openedPID
+                lastPID = openedPID
+            }
+        }
         // Background opens without bringing the app forward, so nothing says
         // where the next keys go: a `press cmd+l` straight after `open
         // "Safari"` came back as no_target_app, or went to the app used before.

@@ -26,6 +26,7 @@ import websockets
 from .brain.loop import RunResult, is_network_error
 from .brain.prompt import plain_note
 from .config import split_spec
+from .open_links import instant_link
 from .providers import get_provider
 from .providers.base import Frame, Message
 
@@ -67,6 +68,34 @@ _WEB_TASK_RX = re.compile(
     r"click|subscribe|next\s+video|previous\s+video|back|http|https)\b|\.(?:com|org|net|io|dev|ai)\b",
     re.I,
 )
+_KNOWN_SITES: dict[str, str] = {
+    "youtube": "https://www.youtube.com",
+    "google": "https://www.google.com",
+    "github": "https://github.com",
+    "gmail": "https://mail.google.com",
+    "reddit": "https://www.reddit.com",
+    "wikipedia": "https://en.wikipedia.org",
+    "chatgpt": "https://chatgpt.com",
+    "spotify": "https://open.spotify.com",
+    "twitter": "https://x.com",
+    "x": "https://x.com",
+    "netflix": "https://www.netflix.com",
+    "amazon": "https://www.amazon.com",
+    "linkedin": "https://www.linkedin.com",
+    "whatsapp": "https://web.whatsapp.com",
+    "discord": "https://discord.com/app",
+    "instagram": "https://www.instagram.com",
+}
+_POLITE_PREFIX_RX = re.compile(
+    r"^(?:please\s+|hey\s+freefall[,\s]+|freefall[,\s]+|hey[,\s]+|i\s+want\s+you\s+to\s+|can\s+you\s+|could\s+you\s+|would\s+you\s+)+",
+    re.I,
+)
+_SITE_OPEN_RX = re.compile(r"^(?:open|launch|go\s+to|visit|load|show)\s+(?:the\s+)?(.+)$", re.I)
+_KNOWN_SITE_WORD_RX = re.compile(
+    r"\b(" + "|".join(re.escape(k) for k in sorted(_KNOWN_SITES, key=len, reverse=True) if k != "x") + r")\b"
+    r"|https?://\S+|\b[\w.-]+\.(?:com|org|net|io|dev|ai)\b",
+    re.I,
+)
 
 _KEY_CODES = {
     "enter": ("Enter", "Enter", 13),
@@ -102,14 +131,16 @@ def right_half_bounds() -> tuple[int, int, int, int]:
         try:
             import AppKit
 
-            screen = AppKit.NSScreen.mainScreen()
+            screens = AppKit.NSScreen.screens()
+            screen = AppKit.NSScreen.mainScreen() or (screens[0] if screens else None)
             if screen is not None:
                 vf = screen.visibleFrame()
-                full = screen.frame()
-                w = max(480, int(vf.size.width // 2))
-                x = int(vf.origin.x + vf.size.width - w)
+                primary_h = screens[0].frame().size.height if screens else screen.frame().size.height
+                left_w = int(vf.size.width // 2)
+                w = max(480, int(vf.size.width) - left_w)
+                x = int(vf.origin.x + left_w)
                 # Convert AppKit bottom-left origin to top-left display coordinates.
-                top_y = max(25, int(full.size.height - (vf.origin.y + vf.size.height)))
+                top_y = max(25, int(primary_h - (vf.origin.y + vf.size.height)))
                 h = max(420, int(vf.size.height))
                 return (x, top_y, w, h)
         except Exception:
@@ -129,7 +160,43 @@ def _normalize_url(raw: str) -> str:
     return url
 
 
-def classify_companion_request(text: str, companion_open: bool) -> tuple[str, str] | None:
+def extract_site_url(text: str) -> str | None:
+    """Return an HTTP(S) URL if `text` is a simple 'open <site/url>' request, else None."""
+    cleaned = _POLITE_PREFIX_RX.sub("", " ".join(str(text).split()).strip())
+    cleaned = re.sub(r"\s+please[.!]*$", "", cleaned, flags=re.I).rstrip(" .!").strip()
+    m = _SITE_OPEN_RX.match(cleaned)
+    if not m:
+        return None
+    target = m.group(1).strip().strip("\"'")
+    target = re.sub(r"\s+(?:website|site|page)$", "", target, flags=re.I).strip()
+    if not target or any(c.isspace() for c in target):
+        return None
+    low = target.casefold()
+    if low in _KNOWN_SITES:
+        return _KNOWN_SITES[low]
+    link = instant_link(target)
+    if link and link.startswith(("https://", "http://")):
+        return link
+    return None
+
+
+def _initial_url_for_task(task: str) -> str | None:
+    m = _KNOWN_SITE_WORD_RX.search(task)
+    if not m:
+        return None
+    token = m.group(0).strip().rstrip(".,!?")
+    low = token.casefold()
+    if low in _KNOWN_SITES:
+        return _KNOWN_SITES[low]
+    try:
+        return _normalize_url(token)
+    except Exception:
+        return None
+
+
+def classify_companion_request(
+    text: str, companion_open: bool, *, split_screen: bool = False
+) -> tuple[str, str] | None:
     """Classify `text` as a companion browser action or `None` for normal desktop mode."""
     cleaned = " ".join(str(text).split()).strip()
     if not cleaned:
@@ -149,6 +216,11 @@ def classify_companion_request(text: str, companion_open: bool) -> tuple[str, st
             ):
                 return ("open", url)
         return ("do", cleaned)
+    if split_screen and not _DESKTOP_ONLY_RX.search(low):
+        if site_url := extract_site_url(cleaned):
+            return ("open", site_url)
+        if _KNOWN_SITE_WORD_RX.search(low):
+            return ("do", cleaned)
     if companion_open and _WEB_TASK_RX.search(low) and not _DESKTOP_ONLY_RX.search(low):
         return ("do", cleaned)
     return None
@@ -522,7 +594,19 @@ async def run_companion_task(
     on_say=None,
 ) -> RunResult:
     """Plan and execute a browser task inside `CompanionBrowser` via CDP."""
-    await browser.ensure_open()
+    initial_url = _initial_url_for_task(task)
+    if initial_url:
+        was_open = await browser.is_open()
+        if not was_open:
+            await browser.ensure_open(initial_url)
+        else:
+            info = await browser.ensure_open()
+            cur_host = urlparse(str(info.get("url", ""))).netloc.casefold().removeprefix("www.")
+            want_host = urlparse(initial_url).netloc.casefold().removeprefix("www.")
+            if want_host and want_host not in cur_host:
+                await browser.navigate(initial_url)
+    else:
+        await browser.ensure_open()
     confirmed: list[str] = []
     said: list[str] = []
     task_allows_destructive = bool(_DESTRUCTIVE_WORDS.search(task))

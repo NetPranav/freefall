@@ -59,6 +59,59 @@ def test_classify_companion_request():
     assert classify_companion_request("minimize this application", True) is None
     assert classify_companion_request("type hello in terminal", True) is None
 
+    # Split-screen workspace mode: automatically routes websites to right-half companion, leaves native apps alone.
+    assert classify_companion_request("open youtube", False, split_screen=True) == ("open", "https://www.youtube.com")
+    assert classify_companion_request("open the youtube", False, split_screen=True) == ("open", "https://www.youtube.com")
+    assert classify_companion_request("open github.com", False, split_screen=True) == ("open", "https://github.com")
+    assert classify_companion_request("open youtube and play the first video", False, split_screen=True) == (
+        "do",
+        "open youtube and play the first video",
+    )
+    assert classify_companion_request("play the first youtube video", False, split_screen=True) == (
+        "do",
+        "play the first youtube video",
+    )
+    assert classify_companion_request("open photo booth", False, split_screen=True) is None
+    assert classify_companion_request("open notes", False, split_screen=True) is None
+    assert classify_companion_request("minimize this application", True, split_screen=True) is None
+    assert classify_companion_request("type hello in terminal", True, split_screen=True) is None
+
+
+def test_split_screen_session_routes_websites_and_native_apps(monkeypatch):
+    from freefall.server.session import Session
+
+    cfg = Config(provider="fake:demo", split_screen_workspace=True)
+    session = Session(cfg)
+    session.modes = {"dry-run", "background", "drive"}
+    session.consent = True
+
+    companion_calls: list[tuple[str, str]] = []
+    instant_calls: list[tuple[str, str]] = []
+
+    async def fake_run_companion(t, kind, payload):
+        companion_calls.append((kind, payload))
+        session.tasks.done(t.id)
+        session.current = None
+
+    def fake_start_instant(text, intent, mode=None, decider=None, user=False):
+        instant_calls.append((intent.kind, intent.text))
+        t = session.tasks.add(text, activate=True)
+        session.tasks.done(t.id)
+        session.current = None
+        return session.describe(t)
+
+    monkeypatch.setattr(session, "run_companion", fake_run_companion)
+    monkeypatch.setattr(session, "start_instant", fake_start_instant)
+
+    async def run():
+        await session.start("open the youtube", mode="drive", user=True)
+        await session.job
+        await session.start("open Photo Booth", mode="drive", user=True)
+
+    asyncio.run(run())
+    assert companion_calls == [("open", "https://www.youtube.com")]
+    assert instant_calls == [("open", "Photo Booth")]
+
 
 def test_run_companion_task_and_password_safety(monkeypatch):
     class FakeBrowser(CompanionBrowser):

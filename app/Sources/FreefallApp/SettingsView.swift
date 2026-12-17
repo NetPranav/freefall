@@ -87,6 +87,13 @@ struct SettingsView: View {
                 }
                 Toggle("Show the buddy", isOn: $state.showBuddy)
                 Toggle("Follow my cursor when idle", isOn: $state.followCursor)
+                Toggle(isOn: $state.splitScreenWorkspace) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Auto split-screen workspace")
+                        Text("Snaps your active window left and opens requested apps or websites on the right without stealing focus.")
+                            .font(T.callout).foregroundStyle(P.ink2)
+                    }
+                }
             }
             Section(header: FormHeader("Drawing on screen")) {
                 Toggle(isOn: $state.drawingOn) {
