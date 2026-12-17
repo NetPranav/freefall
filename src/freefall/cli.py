@@ -43,6 +43,8 @@ def _config_from_args(args) -> Config:
         "display": getattr(args, "display", None),
         "stt": getattr(args, "stt", None),
         "stt_language": getattr(args, "stt_language", None),
+        "wake_word": getattr(args, "wake_word", None),
+        "wake_model": getattr(args, "wake_model", None),
         "runs_dir": getattr(args, "runs_dir", None),
         "pointer": getattr(args, "pointer", None),
     }
@@ -955,6 +957,7 @@ async def _voice_start(args, cfg: Config, decider, brain, out):
     """Start the voice pipeline; return the first utterance addressed to us
     (possibly a partial, before the user finished speaking)."""
     from .audio import VoicePipeline, make_stt, mic_chunks, wav_chunks
+    from .audio.wake import OnnxWakeModel, WakeWordGate
     from .audio.stt import missing_key
     from .audio.voice import TranscriptionFailed, VoiceDecisionFailed
     from .audio.early import early_enabled
@@ -989,6 +992,10 @@ async def _voice_start(args, cfg: Config, decider, brain, out):
         out(f"voice final: {text!r}")
         brain.add_utterance(text)
 
+    wake_gate = WakeWordGate(phrase=cfg.wake_word, window_s=cfg.wake_window_s) if cfg.wake_word else None
+    wake_model = (
+        OnnxWakeModel(cfg.wake_model, threshold=cfg.wake_threshold) if cfg.wake_model else None
+    )
     pipe = VoicePipeline(
         stt,
         decider,
@@ -996,6 +1003,8 @@ async def _voice_start(args, cfg: Config, decider, brain, out):
         on_intent=on_intent,
         on_final=on_final,
         early=early_enabled(cfg),
+        wake=wake_gate,
+        wake_model=wake_model,
     )
     source = wav_chunks(args.voice_file, realtime=True) if args.voice_file else mic_chunks()
     out(f"voice: {'file ' + args.voice_file if args.voice_file else 'microphone'} -> VAD -> {stt.name}")
@@ -1299,6 +1308,8 @@ def build_parser() -> argparse.ArgumentParser:
         "whisper-local to keep the audio on this Mac (setup: the README section Voice that stays on your Mac)",
     )
     r.add_argument("--stt-language", metavar="CODE", help=STT_LANGUAGE_HELP)
+    r.add_argument("--wake-word", metavar="PHRASE", help="require this wake phrase before acting (e.g. 'Hey')")
+    r.add_argument("--wake-model", metavar="PATH", help="optional local .onnx wake-word model path")
     mode = r.add_mutually_exclusive_group()
     mode.add_argument("--dry-run", action="store_true", default=True, help="print commands, inject nothing (default)")
     mode.add_argument("--live", action="store_true", help="inject real input")
@@ -1368,6 +1379,8 @@ def build_parser() -> argparse.ArgumentParser:
     for key in ("provider", "decider", "stt", "config"):
         serve.add_argument("--" + key)
     serve.add_argument("--stt-language", metavar="CODE", help=STT_LANGUAGE_HELP)
+    serve.add_argument("--wake-word", metavar="PHRASE", help="require this wake phrase before acting (e.g. 'Hey')")
+    serve.add_argument("--wake-model", metavar="PATH", help="optional local .onnx wake-word model path")
     serve.add_argument("--runs-dir", help="write a JSONL timing log per app session here (local only)")
     serve.add_argument("--pointer", help="pointer lane for `point` lines: dexter or dexter:ws://host:port/ws")
     serve.set_defaults(func=cmd_serve)

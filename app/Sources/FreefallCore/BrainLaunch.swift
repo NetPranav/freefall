@@ -275,10 +275,12 @@ public enum BrainLaunch {
         /// A speech model the brain runs on this Mac (LocalSpeechModel id),
         /// "" = none. When set it is the speech-to-text, whatever `local` says.
         public var model: String
-        public init(local: Bool = false, language: String = "", model: String = "") {
+        public var wakeWord: String
+        public init(local: Bool = false, language: String = "", model: String = "", wakeWord: String = "") {
             self.local = local
             self.language = language
             self.model = model
+            self.wakeWord = wakeWord
         }
 
         public static let localSTT = "whisper-local"
@@ -302,6 +304,10 @@ public enum BrainLaunch {
             }
             if Self.languages.contains(where: { $0.code == language && !$0.code.isEmpty }) {
                 out += ["--stt-language", language]
+            }
+            let trimmedWake = wakeWord.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+            if !trimmedWake.isEmpty, trimmedWake.count <= 60 {
+                out += ["--wake-word", trimmedWake]
             }
             return out
         }

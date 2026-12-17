@@ -117,6 +117,11 @@ CWD_CONFIG_UNTRUSTED = frozenset(
         "reasoning_effort",
         # User-defined instant voice macros: a cloned repo must not define them.
         "macros",
+        # On-device wake word: a cloned repo must not change wake activation or load a model.
+        "wake_word",
+        "wake_model",
+        "wake_threshold",
+        "wake_window_s",
     }
 )
 
@@ -255,6 +260,10 @@ class Config:
     # (audio/early.py). "auto": only when speech-to-text stays on this
     # computer; "on": any vendor (a cloud service may be called twice); "off".
     stt_early: str = "auto"
+    wake_word: str = ""
+    wake_model: str = ""
+    wake_threshold: float = 0.5
+    wake_window_s: float = 6.0
 
     # live mode (README: Live mode)
     live_provider: str = "gemini-live:gemini-4-live"

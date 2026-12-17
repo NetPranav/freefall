@@ -437,6 +437,29 @@ struct SettingsView: View {
                     .font(T.callout).foregroundStyle(P.ink2)
             }
             SpeechRecognitionSection(state: state)
+            Section(header: FormHeader("Hands-free wake word")) {
+                Toggle(isOn: Binding(get: { state.wakeWordEnabled }, set: { on in
+                    state.wakeWordEnabled = on
+                    state.brainSettingsChanged()
+                })) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Enable hands-free wake word")
+                        Text("Runs locally without cloud Live streaming. Say the wake phrase before a command.")
+                            .font(T.callout).foregroundStyle(P.ink2)
+                    }
+                }
+                TextField("Wake phrase", text: $state.wakeWord)
+                    .disabled(!state.wakeWordEnabled)
+                    .onSubmit { state.brainSettingsChanged() }
+                Stepper(value: $state.wakeWindowSeconds, in: 3...15, step: 1) {
+                    HStack {
+                        Text("Follow-up window")
+                        Spacer()
+                        Text("\(Int(state.wakeWindowSeconds)) s").font(T.mono.monospacedDigit()).foregroundStyle(P.ink2)
+                    }
+                }
+                .disabled(!state.wakeWordEnabled)
+            }
             Section(header: FormHeader("Spoken replies")) {
                 Toggle(isOn: $state.voiceOn) {
                     VStack(alignment: .leading, spacing: 2) {

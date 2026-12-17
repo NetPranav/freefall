@@ -25,7 +25,7 @@ macOS application name: **Hey** (`Hey.app`)
 - [x] **3. User-Defined Instant Commands & Voice Macros (`src/freefall/instant.py`)**
   - Add a `[macros]` / `[instant]` table in `config.toml` and a Settings UI editor so users can map custom phrases in any language to key combos, URLs, app launches, or saved routines (~1 ms, no LLM call).
 
-- [ ] **4. On-Device Wake Word (Hands-Free Without Live-Mode Cloud Costs)**
+- [x] **4. On-Device Wake Word (Hands-Free Without Live-Mode Cloud Costs)**
   - Add a lightweight local ONNX wake-word detector (e.g., `"Hey"`) running on the existing `onnxruntime` (`local-stt`) stack, feeding into local VAD + on-device STT for zero-cost, 100%-private hands-free activation.
 
 - [ ] **5. Live Cost & Token Meter + Spend Guardrails**

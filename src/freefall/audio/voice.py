@@ -22,6 +22,7 @@ from .early import EarlyTranscriber
 from .stt import STT
 from .utterance import clean_transcript
 from .vad import EnergyVAD
+from .wake import OnnxWakeModel, WakeWordGate
 
 INTENT_COMPLETE = dq.Question(
     name="intent_complete",
@@ -87,6 +88,9 @@ class VoicePipeline:
     had_final_decision_failure: bool = field(default=False, init=False)
     on_intent: Callable[[str], Awaitable[None] | None] | None = None
     on_final: Callable[[str], Awaitable[None] | None] | None = None
+    wake: WakeWordGate | None = None
+    wake_model: OnnxWakeModel | None = None
+    on_wake: Callable[[], Awaitable[None] | None] | None = None
 
     async def _addressed(self, text: str, partial: bool = False) -> tuple[float | None, float]:
         """P(addressed to agent). For partials, batch `intent_complete` in the
@@ -106,10 +110,10 @@ class VoicePipeline:
         except Exception:
             return None, (time.perf_counter() - t0) * 1000
 
-    async def _emit(self, cb, text: str) -> None:
+    async def _emit(self, cb, text: str | None = None) -> None:
         if cb is None:
             return
-        r = cb(text)
+        r = cb() if text is None else cb(text)
         if asyncio.iscoroutine(r):
             await r
 
@@ -138,7 +142,14 @@ class VoicePipeline:
             self.events.append(ev)
             if self._fired or len(text.split()) < self.min_words_for_intent:
                 return
-            p, dms = await self._addressed(text, partial=True)
+            if self.wake is not None:
+                res = self.wake.check_transcript(text, time.monotonic(), peek=True)
+                if not res.matched or res.wake_only or len(res.command.split()) < self.min_words_for_intent:
+                    return
+                text = res.command
+                p, dms = 1.0, 0.0
+            else:
+                p, dms = await self._addressed(text, partial=True)
             if accept_partials and p is not None and p >= self.act_threshold and not self._fired:
                 self._fired = True
                 pending_fired = True
@@ -164,6 +175,16 @@ class VoicePipeline:
 
         try:
             async for pcm, rate in chunks:
+                if self.wake_model is not None:
+                    now = time.monotonic()
+                    if self.wake is None:
+                        self.wake = WakeWordGate()
+                    if self.wake_model.triggered(pcm, now):
+                        self.wake.trigger(now)
+                        self.events.append(VoiceEvent("wake", self.wake.phrase, now - start))
+                        await self._emit(self.on_wake, None)
+                    if not self.wake.is_awake(now):
+                        continue
                 if vad is None:
                     vad = EnergyVAD(rate=rate)
                 # Copy the utterance so far only when we can submit it.
@@ -229,8 +250,20 @@ class VoicePipeline:
         stt_ms = (time.perf_counter() - t0) * 1000
         if not text:
             return
-        fired = self._fired
-        p, dms = (1.0, 0.0) if fired else await self._addressed(text)
+        if self.wake is not None:
+            res = self.wake.check_transcript(text, time.monotonic())
+            if not res.matched:
+                self.events.append(VoiceEvent("ignored", text, time.monotonic() - start, 0.0, stt_ms, 0.0))
+                return
+            if res.wake_only:
+                self.events.append(VoiceEvent("wake", text, time.monotonic() - start, 1.0, stt_ms, 0.0))
+                await self._emit(self.on_wake, None)
+                return
+            text = res.command
+            p, dms = 1.0, 0.0
+        else:
+            fired = self._fired
+            p, dms = (1.0, 0.0) if fired else await self._addressed(text)
         # p is None only when a configured decider failed or gave no answer:
         # fail closed, so speech nobody judged as addressed never starts a task.
         if p is None:
