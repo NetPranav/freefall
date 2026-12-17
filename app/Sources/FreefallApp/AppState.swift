@@ -225,7 +225,12 @@ final class AppState: ObservableObject {
     /// The popover's "Download…" on the update note (set by the app delegate).
     var openUpdate: () -> Void = {}
     /// "Voice stays on this Mac": speech-to-text on a local Whisper server (README: Voice that stays on your Mac).
-    @Published var voiceLocal: Bool { didSet { defaults.set(voiceLocal, forKey: "voiceLocal") } }
+    @Published var voiceLocal: Bool {
+        didSet {
+            defaults.set(voiceLocal, forKey: "voiceLocal")
+            syncWakeListening()
+        }
+    }
     /// Spoken language, ISO 639-1 ("" = detect).
     @Published var voiceLanguage: String { didSet { defaults.set(voiceLanguage, forKey: "voiceLanguage") } }
     @Published var wakeWordEnabled: Bool {
@@ -234,7 +239,12 @@ final class AppState: ObservableObject {
             syncWakeListening()
         }
     }
-    @Published var wakeWord: String { didSet { defaults.set(wakeWord, forKey: "wakeWord") } }
+    @Published var wakeWord: String {
+        didSet {
+            defaults.set(wakeWord, forKey: "wakeWord")
+            syncWakeListening()
+        }
+    }
     @Published var wakeWindowSeconds: Double { didSet { defaults.set(wakeWindowSeconds, forKey: "wakeWindowSeconds") } }
     /// How much pointer motion counts as "you took control" in Drive and Dry-run.
     @Published var pointerTolerance: PointerTolerance {
@@ -324,6 +334,7 @@ final class AppState: ObservableObject {
     @Published var draft = ""
     @Published var listening = false
     @Published var wakeListening = false
+    @Published var wakeError: String?
     @Published var live = false
     @Published var liveDetail: String?
     /// The model that transcribes on this Mac (LocalSpeechModel id); "" = in the cloud.
@@ -868,7 +879,13 @@ final class AppState: ObservableObject {
             self?.demoSaid = text
             self?.showAnswer(text)
         }
-        s.events.label = { [weak self] l in self?.label = BuddyState(label: l.label) }
+        s.events.label = { [weak self] l in
+            guard let self else { return }
+            self.label = BuddyState(label: l.label)
+            if l.label == "Waiting for you", self.wakeListening, !self.listening, !self.live {
+                NSSound(named: "Tink")?.play()
+            }
+        }
         // The companion shows the brain's resting Listening only while the
         // mic is open; the stall stop (`checkMicrophoneAudio`) closes it too.
         s.microphoneOpen = { [weak self] in self.map { $0.listening || $0.live } ?? false }
@@ -1191,9 +1208,13 @@ final class AppState: ObservableObject {
         do {
             try mic.start()
             wakeListening = true
+            wakeError = nil
+            NSLog("Hey wake: listening for '%@'", phrase)
         } catch {
             mic.onChunk = nil
             wakeListening = false
+            wakeError = error.localizedDescription
+            NSLog("Hey wake: mic start failed: %@", error.localizedDescription)
         }
     }
 

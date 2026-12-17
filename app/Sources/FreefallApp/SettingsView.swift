@@ -484,7 +484,10 @@ struct SettingsView: View {
                             .font(T.callout).foregroundStyle(P.ink2)
                     }
                 }
-                if state.wakeListening {
+                if let err = state.wakeError {
+                    Text(err)
+                        .font(T.caption).foregroundStyle(P.cutaway)
+                } else if state.wakeListening {
                     Text("Listening for “\(state.wakeWord)”")
                         .font(T.caption).foregroundStyle(P.landed)
                 } else if state.wakeWordEnabled && !state.voiceKeptLocal {

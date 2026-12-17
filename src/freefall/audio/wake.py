@@ -11,6 +11,8 @@ from typing import Any
 
 DEFAULT_WAKE_WORD = "hey"
 _PUNCT_AFTER_WAKE = ",:;.!?"
+_STRIP_EDGE_PUNCT = " \t.,;:!?-–—\"'“”()"
+_LEADING_FILLER = re.compile(r"^(?:uh|um|oh|ok|okay|yo)(?:[\s,:;.!?]+|$)", re.I)
 
 
 class WakeWordError(RuntimeError):
@@ -49,17 +51,31 @@ class WakeWordGate:
         target = _norm(self.phrase)
         if not target:
             return WakeResult(True, False, cleaned)
-        low = cleaned.casefold()
-        if low == target or (
-            low.startswith(target)
-            and (len(low) == len(target) or low[len(target)].isspace() or low[len(target)] in _PUNCT_AFTER_WAKE)
-        ):
-            rest = cleaned[len(target) :].lstrip(" \t" + _PUNCT_AFTER_WAKE).strip()
-            if not peek:
-                self.trigger(now)
-            if not rest:
-                return WakeResult(True, True, "")
-            return WakeResult(True, False, rest)
+
+        candidate = cleaned.lstrip(_STRIP_EDGE_PUNCT)
+        candidate_no_filler = _LEADING_FILLER.sub("", candidate, count=1).lstrip(_STRIP_EDGE_PUNCT)
+        accepted = (target, "hay") if target == "hey" else (target,)
+
+        for probe in (candidate, candidate_no_filler):
+            if not probe:
+                continue
+            low = probe.casefold()
+            for prefix in accepted:
+                if low == prefix or (
+                    low.startswith(prefix)
+                    and (
+                        len(low) == len(prefix)
+                        or low[len(prefix)].isspace()
+                        or low[len(prefix)] in _PUNCT_AFTER_WAKE
+                    )
+                ):
+                    rest = probe[len(prefix) :].lstrip(" \t" + _PUNCT_AFTER_WAKE).strip()
+                    if not peek:
+                        self.trigger(now)
+                    if not rest:
+                        return WakeResult(True, True, "")
+                    return WakeResult(True, False, rest)
+
         if self.is_awake(now):
             if not peek:
                 self.awake_until = 0.0

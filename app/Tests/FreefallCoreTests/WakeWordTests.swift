@@ -57,4 +57,52 @@ import Testing
         #expect((done?.count ?? 0) == 5)  // 2 pre-roll/speech chunks + 3 hangover
         #expect(!detector.active)
     }
+
+    @Test func wakeSpeechDetectorEscapesSteadyRoomNoiseAndDetectsLouderSpeech() {
+        var detector = WakeSpeechDetector(
+            sampleRate: 24_000,
+            minDB: -48.0,
+            marginDB: 9.0,
+            startMs: 80,
+            hangoverMs: 120,
+            maxUtteranceMs: 4_000,
+            preRollChunks: 2,
+            noiseEscapeMs: 160,
+            noiseEscapeDB: 8.0,
+            noiseSteadyDB: 6.0
+        )
+
+        func makeChunk(amplitude: Int16, samples: Int = 960) -> Data {
+            var data = Data(capacity: samples * 2)
+            for _ in 0..<samples {
+                let u = UInt16(bitPattern: amplitude)
+                data.append(UInt8(u & 0xFF))
+                data.append(UInt8(u >> 8))
+            }
+            return data
+        }
+
+        // Steady -35 dBFS room hum (~580 amplitude) should adapt and never emit
+        let hum = makeChunk(amplitude: 580)
+        for _ in 0..<15 {
+            #expect(detector.feed(hum) == nil)
+        }
+        #expect(!detector.active)
+        #expect(detector.noiseDB > -40.0)
+
+        // Louder speech (~6000 amplitude, ~-15 dBFS) triggers and completes on return to hum
+        let speech = makeChunk(amplitude: 6_000)
+        #expect(detector.feed(speech) == nil)
+        #expect(detector.feed(speech) == nil)
+        #expect(detector.active)
+        var emitted: [Data]?
+        for _ in 0..<6 {
+            if let out = detector.feed(hum) {
+                emitted = out
+                break
+            }
+        }
+        #expect(emitted != nil)
+        #expect(!detector.active)
+    }
 }

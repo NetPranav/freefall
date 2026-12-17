@@ -50,6 +50,16 @@ def test_wake_word_gate_inline_and_window():
     assert not gate.is_awake(36.0)
     assert not gate.check_transcript("scroll down", 36.0).matched
 
+    # Leading fillers, punctuation, and "hay" homophone for "hey"
+    r4 = gate.check_transcript("Uh, hey open Safari", 50.0)
+    assert r4.matched and not r4.wake_only and r4.command == "open Safari"
+    r5 = gate.check_transcript("Okay, hey.", 60.0)
+    assert r5.matched and r5.wake_only and r5.command == ""
+    r6 = gate.check_transcript("... Hey, scroll down", 70.0)
+    assert r6.matched and not r6.wake_only and r6.command == "scroll down"
+    r7 = gate.check_transcript("Hay, minimize this window", 80.0)
+    assert r7.matched and not r7.wake_only and r7.command == "minimize this window"
+
 
 def test_onnx_wake_model_with_mock_session_and_cooldown(tmp_path: Path):
     with pytest.raises(WakeWordError, match="not found"):

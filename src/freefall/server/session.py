@@ -631,10 +631,13 @@ class Session:
             if wake and self.wake_gate is not None:
                 res = self.wake_gate.check_transcript(text, time.monotonic())
                 if not res.matched:
+                    log(f"wake ignored: {text!r}")
                     return
                 if res.wake_only:
-                    await self.label(f"Listening ({self.cfg.wake_word})")
+                    log(f"wake armed ({self.cfg.wake_word}): {text!r}")
+                    await self.label("Waiting for you")
                     return
+                log(f"wake matched: {text!r} -> {res.command!r}")
                 text = res.command
             if not self.guard_tripped():
                 await self.start(text, user=True)  # spoken by the user
@@ -748,6 +751,9 @@ class Session:
                 # were released (instant commands).
                 self.request_pointer = _point(d.get("pointer"))
                 early, self.early = self.early, None
+                if is_wake and early is not None:
+                    early.cancel()
+                    early = None
                 self.transcription = asyncio.create_task(self.listen(bytes(self.audio), early, wake=is_wake))
                 self.audio.clear()
             case "input.text.append":
