@@ -307,6 +307,21 @@ def build(bridge=None, host="127.0.0.1", port=8766, *, http=False):
         """Return live session and daily token counts, estimated USD spend, and budget limits."""
         return await bridge.call("usage")
 
+    @m.tool()
+    async def freefall_companion(
+        action: Literal["status", "open", "close", "do"] = "status",
+        url: str = "",
+        task: str = "",
+    ) -> dict:
+        """Control the half-screen Brave/Chromium CDP companion browser without stealing user focus."""
+        if action == "status":
+            return await bridge.call("companion_status")
+        if action == "open":
+            return await bridge.call("companion_open", url=url)
+        if action == "close":
+            return await bridge.call("companion_close")
+        return await bridge.call("companion_do", task=task)
+
     return m
 
 

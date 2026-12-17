@@ -42,8 +42,8 @@ macOS application name: **Hey** (`Hey.app`)
 - [ ] **8. Visual Run Replay & Trace Debugger**
   - Upgrade `freefall replay` with a visual trace viewer (local HTML report or macOS window) showing captured frames, AX element bounding boxes, streamed command lines, safety-gate verdicts, and the 6 latency clocks side by side.
 
-- [ ] **9. Browser DOM / CDP Bridge for Web Apps**
-  - Add an optional Chrome/Arc/Safari extension or local CDP bridge that supplies compact ARIA/DOM element refs for heavy SPAs (Figma, Notion, Slack, Google Docs) under the same Private-mode and password-field safety rules.
+- [x] **9. Browser DOM / CDP Bridge for Web Apps**
+  - Implemented `src/freefall/browser_cdp.py` (`CompanionBrowser`, half-screen Brave/Chromium launcher on `127.0.0.1:9222`, glowing 2nd virtual cursor inside the page, zero-focus-steal CDP DOM clicks/typing/scroll with password-field refusal & destructive-action confirmation), wired into `Session`, `freefall companion`, `freefall_companion` MCP, and the Hey menu-bar `"Split-Screen Browser"` button.
 
 - [ ] **10. macOS Shortcuts / App Intents & AppleScript Safe Bridge**
   - Allow `Hey` to invoke explicitly allowlisted macOS Shortcuts or structured App Intents so native automations run directly without fragile UI clicking.

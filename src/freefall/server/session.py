@@ -343,6 +343,13 @@ class Session:
         self.memory = ""
         self.recent_apps: list[str] = []
         self.last_minimized_app: str | None = None
+        from ..browser_cdp import CompanionBrowser
+
+        self.companion = CompanionBrowser(
+            port=getattr(cfg, "companion_cdp_port", 9222),
+            data_dir=cfg.data_dir,
+        )
+        self._companion_started = False
         wake_phrase = getattr(cfg, "wake_word", "")
         self.wake_gate = (
             WakeWordGate(phrase=wake_phrase, window_s=getattr(cfg, "wake_window_s", 6.0))
@@ -1104,6 +1111,25 @@ class Session:
                         raise ValueError("unknown routine")
                 else:
                     return self.start_instant(text, intent, mode, decider, user=user)
+            from ..browser_cdp import classify_companion_request
+
+            low_text = text.casefold()
+            check_open = self._companion_started or any(
+                k in low_text for k in ("companion", "split screen", "split-screen", "right half")
+            )
+            companion_open = await self.companion.is_open() if check_open else False
+            comp_req = classify_companion_request(text, companion_open)
+            if comp_req is not None:
+                kind, payload = comp_req
+                if kind == "do":
+                    self.require_key(provider or self.cfg.provider)
+                t = self.tasks.add(text, activate=True)
+                if user:
+                    self.user_tasks.add(t.id)
+                self.stopped.discard(t.id)
+                self.current = t.id
+                self.job = asyncio.create_task(self.run_companion(t, kind, payload))
+                return self.describe(t)
         self.require_key(provider or self.cfg.provider)
         if not routine:
             self.budget.check(provider or self.cfg.provider)
@@ -1433,6 +1459,61 @@ class Session:
         finally:
             if self.telemetry:
                 self._log_instant(intent.kind, status, b.timings if b else ())
+        self.tasks.done(t.id)
+        self.current = None
+        await self.publish_tasks()
+        await self.label("Listening")
+
+    async def run_companion(self, t, kind: str, payload: str):
+        """Launch, close, or drive the right-half Brave CDP companion without touching user focus."""
+        from ..browser_cdp import run_companion_task
+
+        try:
+            await self.publish_tasks()
+            await self.label("Thinking")
+            if kind == "open":
+                info = await self.companion.ensure_open(payload or None)
+                self._companion_started = True
+                msg = f"Split-screen browser ready ({info.get('title') or info.get('url') or 'Brave'})."
+                self.tasks.note(msg, t.id)
+                self.remember(t, msg)
+                await self.emit("say", text=msg)
+            elif kind == "close":
+                await self.companion.close()
+                self._companion_started = False
+                msg = "Closed split-screen browser."
+                self.tasks.note(msg, t.id)
+                await self.emit("say", text=msg)
+            else:
+                self._companion_started = True
+                await self.label("Working")
+
+                async def on_say(msg: str) -> None:
+                    await self.emit("say", text=msg)
+
+                result = await run_companion_task(
+                    self.companion,
+                    payload,
+                    self.cfg,
+                    max_turns=self.cfg.turns_for(self.mode),
+                    on_say=on_say,
+                )
+                if result.status in ("done", "asked"):
+                    summary = result.summary or result.status
+                    self.tasks.note(summary, t.id)
+                    self.remember(t, summary)
+                    if result.summary:
+                        await self.emit("say", text=result.summary)
+                else:
+                    message = failure_message(result)
+                    self.tasks.note(failure_note(result, message), t.id)
+                    self.stopped.add(t.id)
+                    await self.emit("error", code=result.status, message=message)
+        except asyncio.CancelledError:
+            await self._cancelled_job(t)
+            raise
+        except Exception as exc:
+            await self.task_crashed(t, exc)
         self.tasks.done(t.id)
         self.current = None
         await self.publish_tasks()
@@ -1947,5 +2028,22 @@ class Session:
             case "budget_reset":
                 self.budget.store.reset(today_only=bool(args.get("today_only", True)))
                 return self.budget.summary()
+            case "companion_status":
+                return {"open": await self.companion.is_open(), "port": self.companion.port}
+            case "companion_open":
+                self._companion_started = True
+                return await self.companion.ensure_open(args.get("url") or None)
+            case "companion_close":
+                self._companion_started = False
+                return {"closed": await self.companion.close()}
+            case "companion_do":
+                from ..browser_cdp import run_companion_task
+
+                task_text = str(args.get("task", "")).strip()
+                if not task_text:
+                    raise ValueError("task is required")
+                self._companion_started = True
+                res = await run_companion_task(self.companion, task_text, self.cfg)
+                return {"status": res.status, "summary": res.summary, "turns": res.turns, "commands": res.commands}
             case _:
                 raise ValueError("unknown operation")

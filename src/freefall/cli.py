@@ -1502,6 +1502,22 @@ def build_parser() -> argparse.ArgumentParser:
     br.add_argument("--all", action="store_true", help="clear all days instead of today only")
     br.add_argument("--json", action="store_true", default=argparse.SUPPRESS, help="output JSON")
     bg.set_defaults(func=cmd_budget)
+
+    cp = sub.add_parser("companion", help="half-screen Brave CDP companion browser")
+    cp.add_argument("--config", help="TOML config path")
+    cp.add_argument("--json", action="store_true", help="output JSON")
+    cpsub = cp.add_subparsers(dest="companion_cmd")
+    cpo = cpsub.add_parser("open", help="open half-screen companion browser")
+    cpo.add_argument("url", nargs="?", default="", help="optional starting URL")
+    cpo.add_argument("--json", action="store_true", default=argparse.SUPPRESS, help="output JSON")
+    cpc = cpsub.add_parser("close", help="close companion browser")
+    cpc.add_argument("--json", action="store_true", default=argparse.SUPPRESS, help="output JSON")
+    cps = cpsub.add_parser("status", help="check whether companion browser is open (the default)")
+    cps.add_argument("--json", action="store_true", default=argparse.SUPPRESS, help="output JSON")
+    cpd = cpsub.add_parser("do", help="run a web task in companion browser via CDP")
+    cpd.add_argument("task", help="task for companion browser")
+    cpd.add_argument("--json", action="store_true", default=argparse.SUPPRESS, help="output JSON")
+    cp.set_defaults(func=cmd_companion)
     return p
 
 
@@ -1760,6 +1776,39 @@ def cmd_budget(args) -> int:
     )
     if limits["daily_budget_usd"] > 0 or limits["session_budget_usd"] > 0:
         print(f"limits: session=${limits['session_budget_usd']:.2f}, daily=${limits['daily_budget_usd']:.2f}")
+    return 0
+
+
+def cmd_companion(args) -> int:
+    from .browser_cdp import CompanionBrowser, run_companion_task
+
+    try:
+        cfg = _config_from_args(args)
+    except ConfigError as exc:
+        if not getattr(args, "json", False):
+            raise
+        print(json.dumps({"ok": False, "error": str(exc)}))
+        return 2
+    browser = CompanionBrowser(port=cfg.companion_cdp_port, data_dir=cfg.data_dir)
+    action = getattr(args, "companion_cmd", None) or "status"
+
+    async def _run():
+        if action == "status":
+            return {"open": await browser.is_open(), "port": browser.port}
+        if action == "open":
+            return await browser.ensure_open(getattr(args, "url", "") or None)
+        if action == "close":
+            return {"closed": await browser.close()}
+        if action == "do":
+            res = await run_companion_task(browser, args.task, cfg)
+            return {"status": res.status, "summary": res.summary, "turns": res.turns, "commands": res.commands}
+        return {"open": False}
+
+    out = asyncio.run(_run())
+    if getattr(args, "json", False):
+        print(json.dumps(out, ensure_ascii=True, indent=2))
+    else:
+        print(out)
     return 0
 
 
